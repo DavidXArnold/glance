@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-11
+
 ### Fixed
 - The header now shows the cluster you are querying when you pass `--context`, `--cluster`, or `--kubeconfig`. Static views and live mode previously could show the kubeconfig's current context instead.
 - The node view's totals row no longer uppercases units: `531m` was shown as `531M` and `746Mi` as `746MI`.
@@ -350,7 +352,8 @@ Tagged `v0.2.5`; the binary reports version 0.2.4 because `version/version.go` w
 - **Fixed**: Bug fixes
 - **Security**: Security fixes
 
-[Unreleased]: https://gitlab.com/davidxarnold/glance/-/compare/v0.5.0...main
+[Unreleased]: https://gitlab.com/davidxarnold/glance/-/compare/v0.5.1...main
+[0.5.1]: https://gitlab.com/davidxarnold/glance/-/compare/v0.5.0...v0.5.1
 [0.5.0]: https://gitlab.com/davidxarnold/glance/-/compare/v0.4.3...v0.5.0
 [0.4.3]: https://gitlab.com/davidxarnold/glance/-/compare/v0.4.2...v0.4.3
 [0.4.2]: https://gitlab.com/davidxarnold/glance/-/compare/v0.4.1...v0.4.2
