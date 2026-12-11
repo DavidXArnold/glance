@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-10
+
 ### Added
 - `kubectl glance efficiency` (alias `eff`) compares CPU and memory usage with requests per workload, pod, or namespace (`--by`), most unused first (`--sort-by`), and flags over-provisioned and under-provisioned workloads, containers near their limits, and missing requests. Supports `-A`, selectors, and `-o txt|pretty|json` (#44).
 - Live mode: `e` switches the Namespaces, Pods, and Deployments views to the same efficiency comparison (#44).
@@ -339,7 +341,8 @@ Tagged `v0.2.5`; the binary reports version 0.2.4 because `version/version.go` w
 - **Fixed**: Bug fixes
 - **Security**: Security fixes
 
-[Unreleased]: https://gitlab.com/davidxarnold/glance/-/compare/v0.4.3...main
+[Unreleased]: https://gitlab.com/davidxarnold/glance/-/compare/v0.5.0...main
+[0.5.0]: https://gitlab.com/davidxarnold/glance/-/compare/v0.4.3...v0.5.0
 [0.4.3]: https://gitlab.com/davidxarnold/glance/-/compare/v0.4.2...v0.4.3
 [0.4.2]: https://gitlab.com/davidxarnold/glance/-/compare/v0.4.1...v0.4.2
 [0.4.1]: https://gitlab.com/davidxarnold/glance/-/compare/v0.4.0...v0.4.1
