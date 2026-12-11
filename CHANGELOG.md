@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The header now shows the cluster you are querying when you pass `--context`, `--cluster`, or `--kubeconfig`. Static views and live mode previously could show the kubeconfig's current context instead.
+- The node view's totals row no longer uppercases units: `531m` was shown as `531M` and `746Mi` as `746MI`.
+- The totals row of `-o txt` is right-aligned with its columns.
+- Long API server host names (such as EKS endpoints) and context names no longer break the summary box's border.
+- Pods, namespaces, and nodes without metrics show usage as `n/a` instead of `0` in `kubectl glance pods` and live mode, and are left out of the live summary averages.
+- Live mode's Deployments view respects the raw values toggle (`r`), and its summary bar no longer shows 0% usage.
+- The `dash` and `pie` outputs show CPU usage; they repeated the CPU limit instead.
+
 ## [0.5.0] - 2026-12-10
 
 ### Added

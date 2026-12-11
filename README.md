@@ -168,8 +168,8 @@ kubectl glance deployments \
 │ node-1         │ ✓ Ready │ v1.24.3+k3s1 │ ░░░░░░░░░░░░   2.0% █▅▁    │ ▓░░░░░░░░░░░  10.9% ▁█▁      │
 │                │         │              │ Req: 200m  Limit: 0        │ Req: 140.00Mi  Lim: 170.00Mi │
 ├────────────────┼─────────┼──────────────┼────────────────────────────┼──────────────────────────────┤
-│ CLUSTER TOTALS │ 1 NODES │              │ USAGE:   2.0%  REQ:   3.3% │ USAGE:  10.9%  REQ:   1.2%   │
-│                │         │              │ 118M / 6.0                 │ 1.27GI / 11.66GI             │
+│ CLUSTER TOTALS │ 1 node  │              │ Usage:   2.0%  Req:   3.3% │ Usage:  10.9%  Req:   1.2%   │
+│                │         │              │ 118m / 6.0                 │ 1.27Gi / 11.66Gi             │
 ╰────────────────┴─────────┴──────────────┴────────────────────────────┴──────────────────────────────╯
 
 Legend: ■ <50%  ■ 50-75%  ■ 75-90%  ■ >90%  Sparkline: Req→Usage→Limit
@@ -912,11 +912,11 @@ kubectl glance --raw -o json | jq '{
 
 - **Kubernetes**: built with client-go v0.37 (Kubernetes 1.37 libraries). Glance only reads core
   APIs (nodes, pods, deployments, metrics), so older clusters generally work; development and
-  testing currently use k3s 1.24.
+  testing currently use k3s 1.35.
 - **Metrics Server**: provides the usage columns. Without it, the node view (`kubectl glance`)
   prints a warning and shows requests, limits and capacity with usage as `n/a`
   (pass `--require-metrics` to fail instead). `kubectl glance gpus`, `pods`, and `deployments`
-  also work without it (pod usage shows as 0), as does live mode (usage shows as 0).
+  also work without it, as does live mode (usage shows as `n/a`; in `-o json`, pod usage is 0).
   `kubectl glance efficiency` requires it.
   - Install: `kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml`
   - Or see the Kubernetes [metrics-server project] or your cloud provider's documentation for managed metrics add-ons

@@ -31,7 +31,6 @@ import (
 	glanceutil "gitlab.com/davidxarnold/glance/pkg/util"
 	"golang.org/x/term"
 	"k8s.io/apimachinery/pkg/api/resource"
-	"k8s.io/client-go/tools/clientcmd"
 )
 
 const (
@@ -155,9 +154,9 @@ func renderPodsStatic(rows []PodSummaryRow) error {
 			r.Namespace,
 			r.Name,
 			formatResourceRatio(cpuReq, cpuLimit, false, showRaw),
-			formatResourceRatio(cpuUsage, cpuLimit, false, showRaw),
+			formatUsageRatio(cpuUsage, cpuLimit, false, showRaw, r.NoUsage),
 			formatResourceRatio(memReq, memLimit, true, showRaw),
-			formatResourceRatio(memUsage, memLimit, true, showRaw),
+			formatUsageRatio(memUsage, memLimit, true, showRaw, r.NoUsage),
 		}
 		if showGPU {
 			if r.GPUReq != nil && r.GPUReq.Value() > 0 {
@@ -338,6 +337,7 @@ func renderPretty(nm *core.NodeMap, c *core.Totals) error {
 	// Create main table
 	t := pt.NewWriter()
 	t.SetStyle(pt.StyleRounded)
+	keepFooterCase(t)
 	t.SetOutputMirror(os.Stdout)
 
 	// Configure column colors (dynamic indices based on enabled columns).
@@ -491,7 +491,7 @@ func renderPretty(nm *core.NodeMap, c *core.Totals) error {
 	t.AppendSeparator()
 	footerRow := pt.Row{
 		text.Colors{text.FgHiWhite, text.Bold}.Sprint("CLUSTER TOTALS"),
-		fmt.Sprintf("%d nodes", len(*nm)),
+		nodeCount(len(*nm)),
 	}
 	if showVersion {
 		footerRow = append(footerRow, "")
@@ -551,7 +551,8 @@ func printClusterSummary(nm *NodeMap, c *Totals) {
 	}
 
 	// Determine context and cloud information for header.
-	ctxName, cloudProvider, cloudCluster := getHeaderContextAndCloud(nm)
+	ctxName, cloudCluster := c.ClusterInfo.Context, c.ClusterInfo.Cluster
+	cloudProvider := detectCloudProvider(nm)
 
 	// Calculate cluster-wide utilization
 	cpuUsagePct := calculatePercentage(c.TotalUsageCPU, c.TotalAllocatableCPU)
@@ -580,15 +581,22 @@ func printClusterSummary(nm *NodeMap, c *Totals) {
 		}
 	}
 
-	titleLine := "║" + centerText(headerText, boxWidth) + "║"
+	titleLine := "║" + centerText(text.Snip(headerText, boxWidth, "…"), boxWidth) + "║"
 
 	fmt.Println(boxStyle.Sprint(topBorder))
 	fmt.Println(boxStyle.Sprint(titleLine))
 	fmt.Println(boxStyle.Sprint(midBorder))
 
-	// Cluster info line
-	clusterInfo := fmt.Sprintf("║  Host: %s  │  Version: %s",
-		text.Colors{text.FgCyan}.Sprint(c.ClusterInfo.Host),
+	// Cluster info line. Managed clusters have long host names; shorten the
+	// host rather than push the version and border out of the box.
+	const infoFormat = "║  Host: %s  │  Version: %s"
+	host := c.ClusterInfo.Host
+	if room := boxWidth + 1 - text.StringWidthWithoutEscSequences(
+		fmt.Sprintf(infoFormat, "", c.ClusterInfo.MasterVersion)); room > 0 {
+		host = text.Snip(host, room, "…")
+	}
+	clusterInfo := fmt.Sprintf(infoFormat,
+		text.Colors{text.FgCyan}.Sprint(host),
 		text.Colors{text.FgCyan}.Sprint(c.ClusterInfo.MasterVersion))
 	fmt.Println(padRightDynamic(clusterInfo, boxWidth) + "║")
 
@@ -701,11 +709,12 @@ func buildColoredProgressBarDynamic(pct float64, width int) string {
 	return "[" + bar + "]"
 }
 
-// padRightDynamic pads a string to the specified width (accounting for ANSI codes).
+// padRightDynamic pads or truncates a line to the specified width plus its
+// opening border (accounting for ANSI codes).
 func padRightDynamic(s string, width int) string {
 	visibleLen := text.RuneWidthWithoutEscSequences(s)
-	if visibleLen >= width+1 { // +1 for the closing border
-		return s
+	if visibleLen > width+1 { // +1 for the opening border
+		return text.Snip(s, width+1, "…")
 	}
 	return s + strings.Repeat(" ", width+1-visibleLen)
 }
@@ -944,6 +953,14 @@ func quantityValue(q *resource.Quantity) int64 {
 	return q.Value()
 }
 
+// cpuMicros returns q in millionths of a core, or 0 when q is nil.
+func cpuMicros(q *resource.Quantity) float64 {
+	if q == nil {
+		return 0
+	}
+	return float64(q.ScaledValue(resource.Micro))
+}
+
 // calculatePercentage calculates percentage from two quantities
 func calculatePercentage(used, total *resource.Quantity) float64 {
 	if total == nil || total.IsZero() || used == nil {
@@ -974,44 +991,21 @@ func centerText(s string, width int) string {
 	return strings.Repeat(" ", leftPad) + s + strings.Repeat(" ", rightPad)
 }
 
-// getHeaderContextAndCloud derives context and cloud info for the summary header.
-// - context: current kubeconfig context name (if available)
-// - cloud: first detected provider from node ProviderIDs (AWS/GCE, etc.)
-// - cluster: kubeconfig cluster name for the current context (best-effort)
-func getHeaderContextAndCloud(nm *NodeMap) (contextName, cloudProvider, cloudCluster string) {
-	// Derive context/cluster from kubeconfig when possible.
-	loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
-	configOverrides := &clientcmd.ConfigOverrides{}
-	kubeConfig := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loadingRules, configOverrides)
-
-	rawConfig, err := kubeConfig.RawConfig()
-	if err != nil {
-		log.Debugf("Unable to determine kubeconfig context for header: %v", err)
-	} else {
-		ctxName := rawConfig.CurrentContext
-		if ctxName != "" {
-			contextName = ctxName
+// detectCloudProvider returns the cloud provider (AWS, GCE, ...) of the first
+// node with a recognized provider ID, or "".
+func detectCloudProvider(nm *NodeMap) string {
+	if nm == nil {
+		return ""
+	}
+	for _, node := range *nm {
+		if node.ProviderID == "" {
+			continue
 		}
-		if ctx, ok := rawConfig.Contexts[ctxName]; ok && ctx.Cluster != "" {
-			cloudCluster = ctx.Cluster
+		if cp, _ := glanceutil.ParseProviderID(node.ProviderID); cp != "" {
+			return strings.ToUpper(cp)
 		}
 	}
-
-	// Derive cloud provider from the first node with a ProviderID.
-	if nm != nil {
-		for _, node := range *nm {
-			if node.ProviderID == "" {
-				continue
-			}
-			cp, _ := glanceutil.ParseProviderID(node.ProviderID)
-			if cp != "" {
-				cloudProvider = strings.ToUpper(cp)
-				break
-			}
-		}
-	}
-
-	return contextName, cloudProvider, cloudCluster
+	return ""
 }
 
 // printLegend prints a color legend
@@ -1094,6 +1088,20 @@ func buildTableRow(name string, v *core.NodeStats, showVersion, showAge, showGro
 	return row
 }
 
+// keepFooterCase stops the table from uppercasing its footer, which would turn
+// units such as "531m" and "746Mi" into "531M" and "746MI".
+func keepFooterCase(t pt.Writer) {
+	t.Style().Format.Footer = text.FormatDefault
+}
+
+// nodeCount formats a number of nodes for a totals row.
+func nodeCount(n int) string {
+	if n == 1 {
+		return "1 node"
+	}
+	return fmt.Sprintf("%d nodes", n)
+}
+
 // buildTableFooter creates the footer row for the text table
 func buildTableFooter(c *core.Totals, numNodes int, showVersion, showAge, showGroup, showGPU, showCloud bool) pt.Row {
 	totalCPUPct := "--"
@@ -1110,7 +1118,7 @@ func buildTableFooter(c *core.Totals, numNodes int, showVersion, showAge, showGr
 
 	footerRow := pt.Row{
 		"TOTALS",
-		fmt.Sprintf("%d nodes", numNodes),
+		nodeCount(numNodes),
 	}
 	if showVersion {
 		footerRow = append(footerRow, "")
@@ -1156,7 +1164,8 @@ func table(nm *core.NodeMap, c *core.Totals) {
 	fmt.Println()
 	fmt.Println(strings.Repeat("=", 120))
 
-	ctxName, cloudProvider, cloudCluster := getHeaderContextAndCloud(nm)
+	ctxName, cloudCluster := c.ClusterInfo.Context, c.ClusterInfo.Cluster
+	cloudProvider := detectCloudProvider(nm)
 	header := "glance"
 	if ctxName != "" {
 		header += fmt.Sprintf("   context: %s", ctxName)
@@ -1190,6 +1199,7 @@ func table(nm *core.NodeMap, c *core.Totals) {
 	// Create main node table with borders.
 	t := pt.NewWriter()
 	t.SetStyle(pt.StyleLight)
+	keepFooterCase(t)
 	t.SetOutputMirror(os.Stdout)
 
 	// Configure column alignment dynamically based on which optional node
@@ -1268,19 +1278,19 @@ func table(nm *core.NodeMap, c *core.Totals) {
 	}
 
 	baseColumns = append(baseColumns,
-		pt.ColumnConfig{Number: colCPUReq, Align: text.AlignRight}, // CPU Req
-		pt.ColumnConfig{Number: colCPULim, Align: text.AlignRight}, // CPU Lim
-		pt.ColumnConfig{Number: colCPUUse, Align: text.AlignRight}, // CPU Use
-		pt.ColumnConfig{Number: colCPUPct, Align: text.AlignRight}, // CPU %
-		pt.ColumnConfig{Number: colMemReq, Align: text.AlignRight}, // Mem Req
-		pt.ColumnConfig{Number: colMemLim, Align: text.AlignRight}, // Mem Lim
-		pt.ColumnConfig{Number: colMemUse, Align: text.AlignRight}, // Mem Use
-		pt.ColumnConfig{Number: colMemPct, Align: text.AlignRight}, // Mem %
+		pt.ColumnConfig{Number: colCPUReq, Align: text.AlignRight, AlignFooter: text.AlignRight}, // CPU Req
+		pt.ColumnConfig{Number: colCPULim, Align: text.AlignRight, AlignFooter: text.AlignRight}, // CPU Lim
+		pt.ColumnConfig{Number: colCPUUse, Align: text.AlignRight, AlignFooter: text.AlignRight}, // CPU Use
+		pt.ColumnConfig{Number: colCPUPct, Align: text.AlignRight, AlignFooter: text.AlignRight}, // CPU %
+		pt.ColumnConfig{Number: colMemReq, Align: text.AlignRight, AlignFooter: text.AlignRight}, // Mem Req
+		pt.ColumnConfig{Number: colMemLim, Align: text.AlignRight, AlignFooter: text.AlignRight}, // Mem Lim
+		pt.ColumnConfig{Number: colMemUse, Align: text.AlignRight, AlignFooter: text.AlignRight}, // Mem Use
+		pt.ColumnConfig{Number: colMemPct, Align: text.AlignRight, AlignFooter: text.AlignRight}, // Mem %
 	)
 	if colGPU != 0 {
 		baseColumns = append(baseColumns,
-			pt.ColumnConfig{Number: colGPUModel, Align: text.AlignLeft}, // GPU model
-			pt.ColumnConfig{Number: colGPU, Align: text.AlignRight},     // GPU
+			pt.ColumnConfig{Number: colGPUModel, Align: text.AlignLeft},                           // GPU model
+			pt.ColumnConfig{Number: colGPU, Align: text.AlignRight, AlignFooter: text.AlignRight}, // GPU
 		)
 	}
 
@@ -1366,7 +1376,7 @@ func dash(nm *core.NodeMap) error {
 		cpu.Data = []float64{
 			float64(v.AllocatedCPUrequests.ScaledValue(resource.Micro)),
 			float64(v.AllocatedCPULimits.ScaledValue(resource.Micro)),
-			float64(v.AllocatedCPULimits.ScaledValue(resource.Micro))}
+			cpuMicros(v.UsageCPU)}
 		mem.Title = k + " Memory"
 		mem.Data = []float64{
 			float64(v.AllocatedMemoryRequests.Value()),
@@ -1412,7 +1422,7 @@ func pie(nm *core.NodeMap) error {
 		cpu.Data = []float64{
 			float64(v.AllocatedCPUrequests.ScaledValue(resource.Micro)),
 			float64(v.AllocatedCPULimits.ScaledValue(resource.Micro)),
-			float64(v.AllocatedCPULimits.ScaledValue(resource.Micro))}
+			cpuMicros(v.UsageCPU)}
 		mem.Title = k + " Memory"
 		mem.Data = []float64{
 			float64(v.AllocatedMemoryRequests.Value()),

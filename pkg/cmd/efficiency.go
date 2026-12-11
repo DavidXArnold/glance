@@ -177,7 +177,7 @@ func renderEfficiencyReport(w io.Writer, r *core.EfficiencyReport, output string
 	if output == outputFormatPretty {
 		t.SetStyle(pt.StyleRounded)
 	}
-	t.Style().Format.Footer = 0 // keep units such as "100m" and "Mi" as they are
+	keepFooterCase(t)
 
 	header := pt.Row{headerNamespace}
 	footer := pt.Row{"TOTAL"}
