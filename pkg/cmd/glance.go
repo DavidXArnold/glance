@@ -441,6 +441,7 @@ func GlanceK8s(ctx context.Context, k8sClient *kubernetes.Clientset, gc *GlanceC
 		Host:          gc.restConfig.Host,
 		MasterVersion: k8sver.GitVersion,
 	}
+	totals.ClusterInfo.Context, totals.ClusterInfo.Cluster = getContextAndCluster(gc)
 
 	// Auto-detect GPU resources: if any node has allocatable GPUs, enable
 	// the GPU column unless the user explicitly set --show-gpu=false.
@@ -628,28 +629,18 @@ func getCloudInfo(ctx context.Context, cache *cloud.Cache, n *v1.Node, ns *NodeS
 }
 
 // getClusterName returns a human-friendly cluster name for use in messages.
-// It prefers the kubeconfig current context's cluster name, falling back to
-// the context name, and finally a generic "cluster" label if unavailable.
+// It prefers the cluster name of the context in use, falling back to the
+// context name, and finally a generic "cluster" label if unavailable.
 func getClusterName(gc *GlanceConfig) string {
-	if gc == nil || gc.configFlags == nil {
-		return clusterLabel
-	}
-
-	rawConfig, err := gc.configFlags.ToRawKubeConfigLoader().RawConfig()
-	if err != nil {
-		log.Debugf("Unable to determine cluster name from kubeconfig: %v", err)
-		return clusterLabel
-	}
-
-	ctxName := rawConfig.CurrentContext
-	if ctx, ok := rawConfig.Contexts[ctxName]; ok && ctx.Cluster != "" {
-		return ctx.Cluster
-	}
-	if ctxName != "" {
+	ctxName, cluster := getContextAndCluster(gc)
+	switch {
+	case cluster != "":
+		return cluster
+	case ctxName != "":
 		return ctxName
+	default:
+		return clusterLabel
 	}
-
-	return clusterLabel
 }
 
 // isMetricsServerNotAvailable returns true if the error indicates that the

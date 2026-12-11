@@ -83,6 +83,10 @@ type cloudInfo struct {
 type ClusterInfo struct {
 	Host          string `json:",omitempty"`
 	MasterVersion string `json:",omitempty"`
+
+	// Context and Cluster name the kubeconfig entries in use, for display.
+	Context string `json:"-"`
+	Cluster string `json:"-"`
 }
 
 // Totals holds aggregate resource statistics across the entire cluster.

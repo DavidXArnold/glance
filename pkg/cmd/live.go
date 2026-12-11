@@ -104,6 +104,10 @@ type ResourceMetrics struct {
 	MemLimit    float64
 	MemUsage    float64
 	MemCapacity float64
+
+	// NoUsage marks rows whose usage is unknown, so that it is left out of
+	// averages and bars rather than counted as zero.
+	NoUsage bool
 }
 
 // LiveState holds the state for the live TUI
@@ -606,7 +610,7 @@ func fetchViewData(
 	case ViewNodes:
 		return fetchNodeData(ctx, state)
 	case ViewDeployments:
-		return fetchDeploymentData(ctx, k8sClient, state.selectedNamespace)
+		return fetchDeploymentData(ctx, k8sClient, state.selectedNamespace, state.showRawResources)
 	case ViewGPUs:
 		header, data, err = fetchGPUData(ctx, state.lister)
 		return header, data, nil, err
@@ -801,15 +805,16 @@ type SummaryStats struct {
 	HealthyCount  int
 }
 
-// calculateSummaryStats computes aggregate statistics from metrics
+// calculateSummaryStats computes aggregate statistics from the rows in metrics
+// whose usage is known.
 func calculateSummaryStats(metrics []ResourceMetrics) SummaryStats {
-	stats := SummaryStats{TotalItems: len(metrics)}
-	if len(metrics) == 0 {
-		return stats
-	}
-
+	var stats SummaryStats
 	var totalCPU, totalMem float64
 	for _, m := range metrics {
+		if m.NoUsage {
+			continue
+		}
+		stats.TotalItems++
 		cpuPct := safePercentage(m.CPUUsage, m.CPUCapacity)
 		memPct := safePercentage(m.MemUsage, m.MemCapacity)
 
@@ -838,8 +843,11 @@ func calculateSummaryStats(metrics []ResourceMetrics) SummaryStats {
 		}
 	}
 
-	stats.AvgCPUUsage = totalCPU / float64(len(metrics))
-	stats.AvgMemUsage = totalMem / float64(len(metrics))
+	if stats.TotalItems == 0 {
+		return stats
+	}
+	stats.AvgCPUUsage = totalCPU / float64(stats.TotalItems)
+	stats.AvgMemUsage = totalMem / float64(stats.TotalItems)
 
 	return stats
 }
@@ -910,8 +918,8 @@ func renderSummaryBar(
 
 	info := namespaceInfo + viewingInfo + largeClusterHint + contextInfo + cloudInfo
 	if stats.TotalItems == 0 {
-		// Views without usage per row (GPUs, efficiency) have nothing to
-		// summarize; showing 0% would be wrong.
+		// Without usage (Deployments, GPUs, efficiency, or no metrics-server)
+		// there is nothing to summarize; showing 0% would be wrong.
 		summary.Text = strings.TrimPrefix(info, " │")
 	} else {
 		summary.Text = fmt.Sprintf(
@@ -1038,10 +1046,11 @@ func fetchNamespaceData(
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to fetch pods: %w", err)
 	}
-	// Metrics are best-effort: without them usage shows as zero.
+	// Metrics are best-effort: without them usage shows as n/a.
 	allPodMetrics, err := state.metrics.PodMetrics(ctx, metav1.NamespaceAll)
 	if err != nil {
 		log.Debugf("Failed to fetch pod metrics: %v", err)
+		allPodMetrics = nil // the client may return an empty list with the error
 	}
 
 	// Group pods by namespace
@@ -1102,6 +1111,10 @@ func fetchNamespaceData(
 	namespaceList := make([]string, 0, len(nsData))
 	for _, nd := range nsData {
 		rows = append(rows, nd.row)
+		if allPodMetrics == nil {
+			// Not even empty namespaces can be summarized without metrics.
+			nd.metrics.NoUsage = true
+		}
 		metrics = append(metrics, nd.metrics)
 		namespaceList = append(namespaceList, nd.row[0])
 	}
@@ -1133,6 +1146,9 @@ func processNamespacePods(
 	gpuReq := resource.NewQuantity(0, resource.DecimalSI)
 	gpuLimit := resource.NewQuantity(0, resource.DecimalSI)
 
+	// Usage is unknown only if pods should be using something and none of
+	// them has metrics.
+	measured, unmeasured := 0, 0
 	for _, pod := range pods {
 		// Effective requests/limits as the scheduler computes them (init
 		// containers, sidecars, overhead and pod-level resources included).
@@ -1146,12 +1162,16 @@ func processNamespacePods(
 
 		key := pod.Namespace + "/" + pod.Name
 		if pm, ok := metricsByPod[key]; ok {
+			measured++
 			for _, container := range pm.Containers {
 				cpuUsage.Add(container.Usage[v1.ResourceCPU])
 				memUsage.Add(container.Usage[v1.ResourceMemory])
 			}
+		} else if !podFinished(pod) {
+			unmeasured++
 		}
 	}
+	noUsage := measured == 0 && unmeasured > 0
 
 	cpuUsagePct := float64(0)
 	if cpuLimit.MilliValue() > 0 {
@@ -1161,9 +1181,9 @@ func processNamespacePods(
 	row := []string{
 		nsName,
 		formatResourceRatio(cpuReq, cpuLimit, false, state.showRawResources),
-		formatResourceRatio(cpuUsage, cpuLimit, false, state.showRawResources),
+		formatUsageRatio(cpuUsage, cpuLimit, false, state.showRawResources, noUsage),
 		formatResourceRatio(memReq, memLimit, true, state.showRawResources),
-		formatResourceRatio(memUsage, memLimit, true, state.showRawResources),
+		formatUsageRatio(memUsage, memLimit, true, state.showRawResources, noUsage),
 		fmt.Sprintf("%d", len(pods)),
 	}
 	if state.showGPU {
@@ -1183,6 +1203,7 @@ func processNamespacePods(
 		MemLimit:    float64(memLimit.Value()),
 		MemUsage:    float64(memUsage.Value()),
 		MemCapacity: float64(memLimit.Value()),
+		NoUsage:     noUsage,
 	}
 
 	return nsRowData{
@@ -1222,7 +1243,7 @@ func fetchPodData(
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to list pods: %w", err)
 	}
-	// Metrics are best-effort; without them usage shows as zero.
+	// Metrics are best-effort; without them usage shows as n/a.
 	podMetrics, err := state.metrics.PodMetrics(ctx, namespace)
 	if err != nil {
 		log.Debugf("Failed to fetch pod metrics for namespace %q: %v", namespace, err)
@@ -1362,6 +1383,8 @@ func processNodeRow(
 		memUsage = *resource.NewQuantity(0, resource.BinarySI)
 	}
 
+	noUsage := stats.UsageCPU == nil || stats.UsageMemory == nil
+
 	podCount := stats.PodCount
 
 	cpuUsagePct := float64(0)
@@ -1394,9 +1417,9 @@ func processNodeRow(
 	// Add resource columns
 	row = append(row,
 		formatResourceRatio(&cpuAlloc, cpuCap, false, state.showRawResources),
-		formatResourceRatio(&cpuUsage, cpuCap, false, state.showRawResources),
+		formatUsageRatio(&cpuUsage, cpuCap, false, state.showRawResources, stats.UsageCPU == nil),
 		formatResourceRatio(&memAlloc, memCap, true, state.showRawResources),
-		formatResourceRatio(&memUsage, memCap, true, state.showRawResources),
+		formatUsageRatio(&memUsage, memCap, true, state.showRawResources, stats.UsageMemory == nil),
 		fmt.Sprintf("%d", podCount),
 	)
 
@@ -1418,6 +1441,7 @@ func processNodeRow(
 		MemLimit:    float64(memCap.Value()),
 		MemUsage:    float64(memUsage.Value()),
 		MemCapacity: float64(memCap.Value()),
+		NoUsage:     noUsage,
 	}
 
 	rowData := nodeRowData{
@@ -1777,6 +1801,7 @@ func fetchDeploymentData(
 	ctx context.Context,
 	k8sClient kubernetes.Interface,
 	namespace string,
+	showRaw bool,
 ) ([]string, [][]string, []ResourceMetrics, error) {
 	header := []string{
 		headerDeployment, headerStatus, headerCPURequests, headerMemoryRequests,
@@ -1801,8 +1826,8 @@ func fetchDeploymentData(
 		rows = append(rows, []string{
 			ds.Name,
 			ds.Status,
-			formatResourceRatio(cpuReq, cpuLimit, false, false),
-			formatResourceRatio(memReq, memLimit, true, false),
+			formatResourceRatio(cpuReq, cpuLimit, false, showRaw),
+			formatResourceRatio(memReq, memLimit, true, showRaw),
 			fmt.Sprintf("%d", ds.Replicas),
 			fmt.Sprintf("%d", ds.Ready),
 			fmt.Sprintf("%d", ds.Available),
@@ -1811,12 +1836,11 @@ func fetchDeploymentData(
 		metrics = append(metrics, ResourceMetrics{
 			CPURequest:  float64(cpuReq.MilliValue()) / 1000.0,
 			CPULimit:    float64(cpuLimit.MilliValue()) / 1000.0,
-			CPUUsage:    0, // Deployments don't have direct usage metrics
 			CPUCapacity: float64(cpuLimit.MilliValue()) / 1000.0,
 			MemRequest:  float64(memReq.Value()),
 			MemLimit:    float64(memLimit.Value()),
-			MemUsage:    0,
 			MemCapacity: float64(memLimit.Value()),
+			NoUsage:     true, // Deployments don't have direct usage metrics
 		})
 	}
 
@@ -1902,6 +1926,17 @@ func formatResourceRatio(used, total *resource.Quantity, isMemory, showRaw bool)
 		return fmt.Sprintf("%s / %s", formatBytes(used), formatBytes(total))
 	}
 	return fmt.Sprintf("%s / %s", formatMilliCPU(used), formatMilliCPU(total))
+}
+
+// formatUsageRatio formats usage against total like formatResourceRatio, with
+// usage as usageNA when it is unknown because no metrics were reported.
+func formatUsageRatio(used, total *resource.Quantity, isMemory, showRaw, noUsage bool) string {
+	ratio := formatResourceRatio(used, total, isMemory, showRaw)
+	if !noUsage {
+		return ratio
+	}
+	_, limit, _ := strings.Cut(ratio, " / ")
+	return usageNA + " / " + limit
 }
 
 func formatMilliCPU(q *resource.Quantity) string {
@@ -2000,11 +2035,15 @@ func addProgressBars(
 				// CPU Allocated bar
 				bars[resourceStartCol] = makeProgressBar(m.CPURequest, m.CPUCapacity, 10, showPercentages)
 				// CPU Usage bar
-				bars[resourceStartCol+1] = makeProgressBar(m.CPUUsage, m.CPUCapacity, 10, showPercentages)
+				if !m.NoUsage {
+					bars[resourceStartCol+1] = makeProgressBar(m.CPUUsage, m.CPUCapacity, 10, showPercentages)
+				}
 				// Memory Allocated bar
 				bars[resourceStartCol+2] = makeProgressBar(m.MemRequest, m.MemCapacity, 10, showPercentages)
 				// Memory Usage bar
-				bars[resourceStartCol+3] = makeProgressBar(m.MemUsage, m.MemCapacity, 10, showPercentages)
+				if !m.NoUsage {
+					bars[resourceStartCol+3] = makeProgressBar(m.MemUsage, m.MemCapacity, 10, showPercentages)
+				}
 			}
 		}
 
@@ -2066,8 +2105,8 @@ func getColorIndicator(percentage float64) string {
 	}
 }
 
-// getContextAndCluster derives the current kubeconfig context and cluster name
-// for display in the live summary header.
+// getContextAndCluster returns the kubeconfig context and cluster name in use
+// for display, honoring --context, --cluster and --kubeconfig.
 func getContextAndCluster(gc *GlanceConfig) (contextName, clusterName string) {
 	if gc == nil || gc.configFlags == nil {
 		return "", ""
@@ -2075,16 +2114,20 @@ func getContextAndCluster(gc *GlanceConfig) (contextName, clusterName string) {
 
 	rawConfig, err := gc.configFlags.ToRawKubeConfigLoader().RawConfig()
 	if err != nil {
-		log.Debugf("Unable to determine kubeconfig context for live summary: %v", err)
+		log.Debugf("Unable to determine kubeconfig context: %v", err)
 		return "", ""
 	}
 
-	ctxName := rawConfig.CurrentContext
-	if ctxName != "" {
-		contextName = ctxName
+	// RawConfig is the file's content, without the flags applied.
+	contextName = rawConfig.CurrentContext
+	if override := gc.configFlags.Context; override != nil && *override != "" {
+		contextName = *override
 	}
-	if ctx, ok := rawConfig.Contexts[ctxName]; ok && ctx.Cluster != "" {
+	if ctx, ok := rawConfig.Contexts[contextName]; ok {
 		clusterName = ctx.Cluster
+	}
+	if override := gc.configFlags.ClusterName; override != nil && *override != "" {
+		clusterName = *override
 	}
 
 	return contextName, clusterName
@@ -2639,9 +2682,9 @@ func formatPodRow(ps *PodSummaryRow, state *LiveState) ([]string, ResourceMetric
 	row := []string{
 		ps.Name,
 		formatResourceRatio(ps.CPUReq, ps.CPULimit, false, raw),
-		formatResourceRatio(ps.CPUUsage, ps.CPULimit, false, raw),
+		formatUsageRatio(ps.CPUUsage, ps.CPULimit, false, raw, ps.NoUsage),
 		formatResourceRatio(ps.MemReq, ps.MemLimit, true, raw),
-		formatResourceRatio(ps.MemUsage, ps.MemLimit, true, raw),
+		formatUsageRatio(ps.MemUsage, ps.MemLimit, true, raw, ps.NoUsage),
 	}
 	if state.showGPU {
 		if ps.GPUReq != nil && ps.GPUReq.Value() > 0 {
@@ -2665,6 +2708,7 @@ func formatPodRow(ps *PodSummaryRow, state *LiveState) ([]string, ResourceMetric
 		MemLimit:    float64(ps.MemLimit.Value()),
 		MemUsage:    float64(ps.MemUsage.Value()),
 		MemCapacity: float64(ps.MemLimit.Value()),
+		NoUsage:     ps.NoUsage,
 	}
 	return row, metrics
 }

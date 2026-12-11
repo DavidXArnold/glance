@@ -81,7 +81,6 @@ func TestPadRightDynamic(t *testing.T) {
 	}{
 		{"short string", "test", 20, 21},
 		{"exact width", "exactly twenty chars", 20, 20},
-		{"longer than width", "this string is longer than the width", 20, 36}, // no padding added
 	}
 
 	for _, tt := range tests {
@@ -91,6 +90,16 @@ func TestPadRightDynamic(t *testing.T) {
 				t.Errorf("padRightDynamic(%q, %d) = len %d, want >= %d", tt.input, tt.width, len(result), tt.minLen)
 			}
 		})
+	}
+}
+
+func TestPadRightDynamicTruncates(t *testing.T) {
+	colored := "║  " + text.Colors{text.FgCyan}.Sprint(strings.Repeat("x", 100)) + " tail"
+	for _, in := range []string{strings.Repeat("y", 100), colored} {
+		got := padRightDynamic(in, 20)
+		if w := text.StringWidthWithoutEscSequences(got); w != 21 {
+			t.Errorf("padRightDynamic(%q) is %d wide, want 21: %q", in, w, got)
+		}
 	}
 }
 

@@ -36,6 +36,10 @@ type PodSummaryRow struct {
 	GPUReq    *resource.Quantity
 	GPULimit  *resource.Quantity
 	Status    string
+
+	// NoUsage is set when the pod should be using resources but no metrics
+	// were reported for it, so its zero usage means unknown.
+	NoUsage bool `json:"-"`
 }
 
 // DeploymentSummaryRow holds the textual columns and metrics for a single deployment in a static view.
@@ -123,7 +127,8 @@ func podSummaryRows(pods []*v1.Pod, podMetrics *metricsv1beta1.PodMetricsList) [
 		gpuReq.Add(r.gpuReq)
 		gpuLimit.Add(r.gpuLimit)
 
-		if pm, ok := metricsMap[types.NamespacedName{Namespace: pod.Namespace, Name: pod.Name}]; ok {
+		pm, hasMetrics := metricsMap[types.NamespacedName{Namespace: pod.Namespace, Name: pod.Name}]
+		if hasMetrics {
 			for _, container := range pm.Containers {
 				cpuUsage.Add(container.Usage[v1.ResourceCPU])
 				memUsage.Add(container.Usage[v1.ResourceMemory])
@@ -144,12 +149,18 @@ func podSummaryRows(pods []*v1.Pod, podMetrics *metricsv1beta1.PodMetricsList) [
 			GPUReq:    gpuReq,
 			GPULimit:  gpuLimit,
 			Status:    status,
+			NoUsage:   !hasMetrics && !podFinished(pod),
 		}
 
 		rows = append(rows, row)
 	}
 
 	return rows
+}
+
+// podFinished reports whether the pod has run to completion and so uses nothing.
+func podFinished(pod *v1.Pod) bool {
+	return pod.Status.Phase == v1.PodSucceeded || pod.Status.Phase == v1.PodFailed
 }
 
 // CollectDeploymentStats aggregates deployment-level resource stats for a given namespace and optional selectors.
