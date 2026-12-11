@@ -203,7 +203,7 @@ func renderDeploymentsStatic(rows []DeploymentSummaryRow) error {
 
 	headerRow := pt.Row{
 		headerNamespace,
-		"DEPLOYMENT",
+		headerDeployment,
 		headerStatus,
 		headerCPURequests,
 		headerMemoryRequests,
