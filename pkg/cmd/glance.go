@@ -365,6 +365,7 @@ func NewGlanceCmd() *cobra.Command {
 	cmd.AddCommand(NewPodsCmd(gc))
 	cmd.AddCommand(NewDeploymentsCmd(gc))
 	cmd.AddCommand(NewGPUsCmd(gc))
+	cmd.AddCommand(NewEfficiencyCmd(gc))
 
 	return cmd
 }

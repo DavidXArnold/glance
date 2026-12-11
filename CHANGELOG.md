@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `kubectl glance efficiency` (alias `eff`) compares CPU and memory usage with requests per workload, pod, or namespace (`--by`), most unused first (`--sort-by`), and flags over-provisioned and under-provisioned workloads, containers near their limits, and missing requests. Supports `-A`, selectors, and `-o txt|pretty|json` (#44).
+- Live mode: `e` switches the Namespaces, Pods, and Deployments views to the same efficiency comparison (#44).
+
+### Fixed
+- Live mode's summary bar no longer shows 0% CPU and memory for the GPUs view, which does not report usage.
+- The large-cluster test docs and `hack/scale-test.sh` now warn that k3s's datastore keeps the space (about 2 GB for 18,000 pods) after `make scale-down`, and recommend a throwaway cluster.
+
 ## [0.4.3] - 2026-11-15
 
 ### Added

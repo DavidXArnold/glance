@@ -18,6 +18,7 @@ A kubectl plugin for viewing Kubernetes cluster resource allocation, utilization
 - 🔄 **Live Monitoring** - Real-time TUI with auto-refresh for continuous observation
 - 🎯 **Multiple View Modes** - Nodes (default), Namespaces with navigation, Pods, Deployments, and GPUs
 - 📈 **Resource Metrics** - CPU and memory requests, limits, and actual usage with ratio formatting
+- ⚖️ **Resource Efficiency** - Usage compared with requests per workload, pod, or namespace, flagging over- and under-provisioned ones
 - 🎮 **GPU & Accelerator Support** - NVIDIA (including MIG and shared GPUs), AMD, Intel, AWS Neuron, Gaudi, and TPU resources with per-type counts, GPU model detection, and `--show-gpu` auto-detection
 - ☁️ **Cloud Provider Integration** - Optional AWS/GCP node metadata columns, enabled explicitly via flags or live view toggles
 - 🔍 **Flexible Filtering** - Label and field selectors for targeted views
@@ -35,6 +36,7 @@ A kubectl plugin for viewing Kubernetes cluster resource allocation, utilization
 - [Usage](#usage)
   - [Static View](#static-view)
   - [GPUs and other accelerators](#gpus-and-other-accelerators)
+  - [Resource efficiency](#resource-efficiency)
   - [Live View](#live-view)
 - [Output Formats](#output-formats-1)
 - [Filtering and Selection](#filtering-and-selection)
@@ -126,6 +128,9 @@ kubectl glance deployments -A
 
 # GPU allocation and waste: free capacity, fragmentation, pending GPU pods
 kubectl glance gpus
+
+# CPU and memory usage vs requests: over- and under-provisioned workloads
+kubectl glance efficiency -A
 ```
 
 These commands support the same selectors and output formats as the root
@@ -284,6 +289,47 @@ The **GPU MODEL** column comes from node labels, checked in this order:
 labels show `unknown`. The cluster summary in `-o pretty` breaks allocation
 down by model and resource type.
 
+### Resource efficiency
+
+`kubectl glance efficiency` (alias `eff`) compares what workloads use with what
+they request, the most unused CPU first. Press `e` in live mode's Namespaces,
+Pods, or Deployments view for the same comparison.
+
+```shell
+kubectl glance efficiency                     # workloads in the current namespace
+kubectl glance efficiency -A --sort-by memory # whole cluster, most unused memory first
+kubectl glance efficiency -A --by namespace   # one row per namespace
+kubectl glance efficiency --by pod -l app=web # individual pods
+kubectl glance efficiency -A -o json          # CPU in millicores, memory in bytes
+```
+
+```
+┌───────────┬───────────────────┬────────────────┬──────────────┬─────────┬────────────┬─────────────────────┬─────────┬────────────┬────────────────────────────────┐
+│ NAMESPACE │ WORKLOAD          │ PODS           │ CPU USED/REQ │ CPU EFF │ CPU UNUSED │ MEM USED/REQ        │ MEM EFF │ MEM UNUSED │ FINDINGS                       │
+├───────────┼───────────────────┼────────────────┼──────────────┼─────────┼────────────┼─────────────────────┼─────────┼────────────┼────────────────────────────────┤
+│ eff       │ deployment/idle   │ 2              │ 0 / 400m     │ 0%      │ 400m       │ 636.00Ki / 512.00Mi │ 0%      │ 511.38Mi   │ cpu over, mem over             │
+│ eff       │ deployment/hot    │ 1              │ 200m / 50m   │ 400%    │ 0          │ 344.00Ki / 16.00Mi  │ 2%      │ 15.66Mi    │ cpu under, cpu near limit      │
+│ eff       │ statefulset/noreq │ 1              │ 0 / none     │ —       │ —          │ 320.00Ki / none     │ —       │ —          │ cpu no request, mem no request │
+└───────────┴───────────────────┴────────────────┴──────────────┴─────────┴────────────┴─────────────────────┴─────────┴────────────┴────────────────────────────────┘
+```
+
+- **EFF** is usage ÷ requests. **UNUSED** is the requested amount left idle, added up
+  per pod so a busy replica does not hide an idle one.
+- **Workloads** are the pods' controllers: Deployments, StatefulSets, DaemonSets, Jobs,
+  or the pod itself when it has none.
+
+| Finding | Meaning |
+|---|---|
+| `over` | Uses under 20% of its request, with at least 100m CPU or 128Mi unused |
+| `under` | Uses more than its request, by at least 10m CPU or 16Mi |
+| `near limit` | A container uses at least 90% of its own limit (CPU throttling or OOM kill risk) |
+| `no request` | At least one pod has no request for the resource |
+
+Usage is a snapshot from metrics-server, which is required, not a history. Treat
+findings as places to look, and check peak usage before lowering a request. Pods
+without metrics yet, such as pending ones, are counted but not compared; finished
+pods are skipped.
+
 ### Live View
 
 **`kubectl glance live`** provides a continuously updating TUI (Terminal User Interface) for real-time cluster monitoring, similar to `kubectl top` but with much richer information and multiple view modes.
@@ -347,6 +393,7 @@ At runtime in live view, use keys `1`–`4` to switch sort mode:
 | `o` | Switch to **Nodes** view |
 | `d` | Switch to **Deployments** view |
 | `G` | Switch to **GPUs** view (pools, GPU nodes, pending GPU pods, findings) |
+| `e` | Toggle **efficiency** (usage vs requests) in the Namespaces, Pods, and Deployments views |
 | `b` | Toggle **progress bars** on/off |
 | `%` | Toggle **percentages** on progress bars |
 | `r` | Toggle **raw data** display (e.g., "1500m" vs "1.5 / 2.0") |
@@ -689,10 +736,15 @@ Standard kubectl flags are also accepted: `--context`, `--kubeconfig`,
 `-n/--namespace`, `--cluster`, `--user`, `--request-timeout`, and so on.
 
 **Static subcommands** (`kubectl glance pods`, `kubectl glance deployments`,
-`kubectl glance gpus`) accept the same flags. `pods` and `deployments` are scoped
+`kubectl glance gpus`, `kubectl glance efficiency`) accept the same flags. `pods`,
+`deployments`, and `efficiency` are scoped
 to `-n/--namespace` (default: your kubeconfig context's namespace), or to all
 namespaces with `-A/--all-namespaces`; `gpus` covers all namespaces and applies
 the selectors to nodes.
+
+`kubectl glance efficiency` also has `--by` (`workload`, `pod`, `namespace`; default
+`workload`) and `--sort-by` (`cpu` or `memory` for the most unused first, `findings`,
+`name`; default `cpu`).
 
 The pods STATUS column shows the effective state the way `kubectl get pods` does:
 `CrashLoopBackOff`, `ImagePullBackOff`, `OOMKilled`, `Terminating`, `Init:1/2`,
@@ -865,6 +917,7 @@ kubectl glance --raw -o json | jq '{
   prints a warning and shows requests, limits and capacity with usage as `n/a`
   (pass `--require-metrics` to fail instead). `kubectl glance gpus`, `pods`, and `deployments`
   also work without it (pod usage shows as 0), as does live mode (usage shows as 0).
+  `kubectl glance efficiency` requires it.
   - Install: `kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml`
   - Or see the Kubernetes [metrics-server project] or your cloud provider's documentation for managed metrics add-ons
 
@@ -940,10 +993,16 @@ KWOK marks Running. No containers run, so thousands of nodes fit on a laptop; us
 metrics stay empty for fake nodes. Everything it creates is labeled
 `glance-scale-test=true`, and `scale-down` deletes exactly that.
 
+**Use a throwaway cluster.** k3s keeps its data in a SQLite file that does not shrink
+when objects are deleted: 1,000 nodes and 18,000 pods grew it by about 2 GB, and
+`scale-down` does not give that back. On a small disk this can stop the cluster from
+working hours later.
+
 ```shell
-make scale-up NODES=1000 PODS_PER_NODE=20   # ~18k pods; needs ~1 GB free for the datastore
+colima start -p glance-scale --kubernetes --memory 8 --disk 40   # throwaway cluster
+make scale-up NODES=1000 PODS_PER_NODE=20   # ~18k pods
 kubectl glance live
-make scale-down
+colima delete -p glance-scale               # or "make scale-down" to keep the cluster
 make bench                                  # per-refresh benchmarks, no cluster needed
 ```
 
@@ -1005,6 +1064,7 @@ glance/
 │   │   ├── glance.go   # Root command and static node view
 │   │   ├── pods.go     # Static pods and deployments commands
 │   │   ├── gpus.go     # Static gpus command and GPU report rendering
+│   │   ├── efficiency.go  # Efficiency command and live efficiency rows
 │   │   ├── live.go     # Live TUI implementation
 │   │   ├── stats.go    # Shared pod/deployment aggregation (static + live)
 │   │   ├── render.go   # Output formatting
@@ -1016,6 +1076,7 @@ glance/
 │   │   ├── types.go    # NodeStats, Totals, Snapshot, etc.
 │   │   ├── aggregate_nodes.go  # ComputeNodeSnapshot and helpers
 │   │   ├── accelerators.go     # GPU/accelerator detection, pod requests, GPU models
+│   │   ├── efficiency.go       # BuildEfficiencyReport (usage vs requests, findings)
 │   │   └── gpu_report.go       # BuildGPUReport (pools, pending pods, findings)
 │   ├── cloud/          # Cloud provider integration + caching
 │   │   ├── aws.go      # AWS metadata provider

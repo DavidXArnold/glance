@@ -10,6 +10,9 @@
 #
 # "up" installs the KWOK controller if missing. Everything it creates carries
 # the label glance-scale-test=true, and "down" deletes exactly that.
+#
+# Use a throwaway cluster: k3s's SQLite datastore grows by about 2 GB for 18,000
+# pods and does not shrink when they are deleted, which can fill a small disk.
 set -euo pipefail
 
 KWOK_VERSION="${KWOK_VERSION:-v0.8.0}"
@@ -111,6 +114,9 @@ up() {
     echo "Scale-test nodes already exist; run '$0 down' first." >&2
     exit 1
   fi
+  echo "Warning: the datastore grows with every object and may not shrink after 'down'" >&2
+  echo "(about 2 GB for 18,000 pods on k3s). Use a throwaway cluster." >&2
+  echo "Context: $(kubectl config current-context)" >&2
   install_kwok
 
   echo "Creating ${nodes} nodes (${gpu_nodes} with 8 GPUs each)..."
@@ -167,7 +173,7 @@ case "$cmd" in
 up) shift; up "$@" ;;
 down) down ;;
 *)
-  sed -n '2,13p' "$0"
+  sed -n '2,15p' "$0"
   exit 1
   ;;
 esac

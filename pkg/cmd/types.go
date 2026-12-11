@@ -56,6 +56,8 @@ const (
 	headerGPUModel       = "GPU MODEL"
 	headerFree           = "FREE"
 	headerPod            = "POD"
+	headerPods           = "PODS"
+	headerDeployment     = "DEPLOYMENT"
 )
 
 // Structured log field keys used when reporting cloud metadata lookups.

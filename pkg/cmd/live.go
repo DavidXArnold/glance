@@ -126,6 +126,7 @@ type LiveState struct {
 	compactMode            bool
 	showRawResources       bool   // Toggle between ratio format and raw resource values
 	showGPU                bool   // Toggle GPU resource columns
+	showEfficiency         bool   // Show usage vs requests in the namespace, pod and deployment views
 	showCloudInfo          bool   // Toggle cloud provider information display
 	showNodeVersion        bool   // Toggle node version display
 	showNodeAge            bool   // Toggle node age display
@@ -191,6 +192,10 @@ View modes:
   - Pods: Shows resource requests, limits, and usage per pod (namespace-scoped)
   - Deployments: Shows deployment resource requests and replica status
   - GPUs ([G]): Shows GPU pools, GPU nodes, pending GPU pods, and wasted-GPU findings
+
+Efficiency ([e]):
+  - In the Namespaces, Pods and Deployments views, compares usage with requests
+    and flags over- and under-provisioned workloads
 
 Scaling options:
   - Nodes, pods and namespaces are watched rather than re-listed on every refresh
@@ -384,7 +389,7 @@ func runLive(
 
 	state.menuBar.Border = false
 	state.menuBar.Text = " Views: [o]Nodes [n]Namespaces [p]Pods [d]Deployments [G]GPUs | " +
-		"Toggle: [b]Bars [%]Percent [r]Raw [u]GPU [w]Cloud [v]Version [a]Age [g]Group\n" +
+		"Toggle: [e]Efficiency [b]Bars [%]Percent [r]Raw [u]GPU [w]Cloud [v]Version [a]Age [g]Group\n" +
 		" Sort: [1]Status [2]Name [3]CPU [4]Memory | [?]Settings [q]Quit"
 	state.menuBar.TextStyle = ui.NewStyle(ui.ColorYellow)
 
@@ -483,6 +488,10 @@ func handleUIEvent(ctx context.Context, e ui.Event, k8sClient kubernetes.Interfa
 		state.showGPU = !state.showGPU
 		viper.Set("show-gpu", state.showGPU)
 		writeConfigSafe()
+	case "e":
+		if supportsEfficiency(state.mode) {
+			state.showEfficiency = !state.showEfficiency
+		}
 	case "w":
 		state.showCloudInfo = !state.showCloudInfo
 		viper.Set("show-cloud-provider", state.showCloudInfo)
@@ -585,6 +594,10 @@ func fetchViewData(
 	k8sClient kubernetes.Interface,
 	state *LiveState,
 ) (header []string, data [][]string, metrics []ResourceMetrics, err error) {
+	if state.efficiencyActive() {
+		header, data, err = fetchEfficiencyData(ctx, state)
+		return header, data, nil, err
+	}
 	switch state.mode {
 	case ViewNamespaces:
 		return fetchNamespaceData(ctx, state)
@@ -649,15 +662,19 @@ func updateDisplay(ctx context.Context, k8sClient kubernetes.Interface, state *L
 
 	// Update table
 	state.table.Rows = append([][]string{header}, data...)
+	state.table.ColumnWidths = nil // equal widths
+	if state.efficiencyActive() {
+		state.table.ColumnWidths = efficiencyColumnWidths(termWidth-2, len(header))
+	}
 	state.table.TextStyle = ui.NewStyle(ui.ColorWhite)
 	state.table.RowSeparator = false
 	state.table.BorderStyle = ui.NewStyle(ui.ColorCyan)
 	state.table.SetRect(0, summaryHeight, termWidth, tableHeight+summaryHeight)
 	state.table.RowStyles[0] = ui.NewStyle(ui.ColorWhite, ui.ColorBlack, ui.ModifierBold)
 
-	// Apply row coloring based on utilization (skip for deployments and
-	// GPUs - they don't have usage metrics)
-	if state.mode != ViewDeployments && state.mode != ViewGPUs {
+	// Apply row coloring based on utilization (skip for deployments, GPUs and
+	// efficiency - they don't have usage metrics per row)
+	if state.mode != ViewDeployments && state.mode != ViewGPUs && !state.efficiencyActive() {
 		applyRowColors(state.table, metrics, state.showBars)
 	} else {
 		// Clear any previous row styles for deployments
@@ -668,7 +685,7 @@ func updateDisplay(ctx context.Context, k8sClient kubernetes.Interface, state *L
 
 	// Highlight selected namespace row if in namespace view
 	if state.mode == ViewNamespaces && len(state.namespaceList) > 0 {
-		rowMultiplier := getRowMultiplier(state.showBars)
+		rowMultiplier := getRowMultiplier(state.showBars && !state.efficiencyActive())
 		selectedRow := (state.selectedNamespaceIndex * rowMultiplier) + 1 // +1 for header
 		if selectedRow < len(state.table.Rows) {
 			state.table.RowStyles[selectedRow] = ui.NewStyle(ui.ColorBlack, ui.ColorCyan, ui.ModifierBold)
@@ -686,6 +703,9 @@ func updateDisplay(ctx context.Context, k8sClient kubernetes.Interface, state *L
 
 	// Update status bar with limit information
 	modeStr := getModeString(state.mode)
+	if state.efficiencyActive() {
+		modeStr += " (EFFICIENCY)"
+	}
 	viewingInfo := ""
 	switch state.mode {
 	case ViewNodes:
@@ -888,17 +908,20 @@ func renderSummaryBar(
 		}
 	}
 
-	summary.Text = fmt.Sprintf(
-		" Status: %s %s %s │ CPU: %s %.0f%% │ Mem: %s %.0f%%%s%s%s%s%s",
-		healthIcon, warnIcon, critIcon,
-		cpuBar, stats.AvgCPUUsage,
-		memBar, stats.AvgMemUsage,
-		namespaceInfo,
-		viewingInfo,
-		largeClusterHint,
-		contextInfo,
-		cloudInfo,
-	)
+	info := namespaceInfo + viewingInfo + largeClusterHint + contextInfo + cloudInfo
+	if stats.TotalItems == 0 {
+		// Views without usage per row (GPUs, efficiency) have nothing to
+		// summarize; showing 0% would be wrong.
+		summary.Text = strings.TrimPrefix(info, " │")
+	} else {
+		summary.Text = fmt.Sprintf(
+			" Status: %s %s %s │ CPU: %s %.0f%% │ Mem: %s %.0f%%%s",
+			healthIcon, warnIcon, critIcon,
+			cpuBar, stats.AvgCPUUsage,
+			memBar, stats.AvgMemUsage,
+			info,
+		)
+	}
 
 	summary.SetRect(0, 0, width, 3)
 	ui.Render(summary)
@@ -1001,7 +1024,7 @@ func fetchNamespaceData(
 		headerCPUUsage,
 		headerMemoryRequests,
 		headerMemoryUsage,
-		"PODS",
+		headerPods,
 	}
 	if state.showGPU {
 		header = append(header, "GPU REQ/LIMIT")
@@ -1281,7 +1304,7 @@ func buildNodeHeader(state *LiveState) []string {
 		"CPU USAGE/CAPACITY",
 		"MEMORY ALLOCATED/CAPACITY",
 		"MEMORY USAGE/CAPACITY",
-		"PODS",
+		headerPods,
 	)
 
 	if state.showGPU {
@@ -1756,7 +1779,7 @@ func fetchDeploymentData(
 	namespace string,
 ) ([]string, [][]string, []ResourceMetrics, error) {
 	header := []string{
-		"DEPLOYMENT", headerStatus, headerCPURequests, headerMemoryRequests,
+		headerDeployment, headerStatus, headerCPURequests, headerMemoryRequests,
 		"REPLICAS", "READY", "AVAILABLE",
 	}
 
