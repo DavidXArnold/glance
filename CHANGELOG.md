@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - `kubectl glance live` is now `kubectl glance tui`. `live` still works, with the same flags, and prints a one-line reminder that the command is now `tui`; the `live` name will be deprecated in a future release (#43).
+- Node view errors say which request failed, such as `failed to list pods: ...` or `failed to get node metrics: ...`, instead of passing on the bare API error.
 - An unknown `-o` or `--sort-by` value is an error, reported before glance contacts the cluster; glance used to fall back to a table silently. `-o` is no longer case-sensitive. `pods`, `deployments`, `gpus`, and `efficiency` reject `dash`, `pie`, and `chart`, which only rendered as tables there, and `pods`, `deployments`, and `gpus` reject extra arguments.
 
 ### Fixed
