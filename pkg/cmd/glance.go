@@ -226,8 +226,9 @@ func setupGlanceFlags(cmd *cobra.Command, labelSelector, fieldSelector, output *
 		labelSelector, "selector", "l", "",
 		"Selector (label query) to filter on, supports '=', '==', and '!='.(e.g. -l key1=value1,key2=value2)")
 	cmd.PersistentFlags().StringVarP(
-		output, "output", "o", "pretty",
-		"Output format. One of: txt|pretty|json|dash|pie|chart")
+		output, "output", "o", outputFormatPretty,
+		"Output format. One of: txt|pretty|wide|json|yaml, and for the node view dash|pie|chart. "+
+			"wide is txt with every optional column")
 	cmd.PersistentFlags().BoolVarP(
 		cloudInfo, "show-cloud-provider", "c", false,
 		"Show cloud provider columns (AWS/GCP instance type, region, capacity type). "+
@@ -324,8 +325,15 @@ func NewGlanceCmd() *cobra.Command {
 			return glanceutil.SetupLogger()
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// Check the output flags before contacting the cluster.
+			opts, err := parseOutputOptions(cmd, nodeOutputFormats)
+			if err != nil {
+				return err
+			}
+			gc.output = opts
+
 			// Make --exact and --raw aliases
-			showRaw := viper.GetBool("show-raw") || viper.GetBool("exact")
+			showRaw := showRawValues()
 			viper.Set("show-raw", showRaw)
 			viper.Set("exact", showRaw)
 
@@ -351,6 +359,7 @@ func NewGlanceCmd() *cobra.Command {
 	cmd.Version = v.Version
 
 	setupGlanceFlags(cmd, &labelSelector, &fieldSelector, &output, &cloudInfo)
+	addNoHeadersFlag(cmd)
 
 	// Add Kubernetes config flags (Context, Kubeconfig, Namespace, etc.) to the command
 	gc.configFlags.AddFlags(cmd.PersistentFlags())
@@ -430,6 +439,9 @@ func GlanceK8s(ctx context.Context, k8sClient *kubernetes.Clientset, gc *GlanceC
 	if err != nil {
 		return err
 	}
+	for i := range nodes.Items {
+		applyNodeMetadata(&nodes.Items[i], nm[nodes.Items[i].Name])
+	}
 	if !metricsAvailable {
 		// Report unknown usage as null rather than zero.
 		totals.TotalUsageCPU = nil
@@ -461,11 +473,40 @@ func GlanceK8s(ctx context.Context, k8sClient *kubernetes.Clientset, gc *GlanceC
 		cloudWg.Wait()
 	}
 
-	if err := render(&nm, &totals); err != nil {
-		return err
-	}
+	return render(&nm, &totals, gc.output)
+}
 
-	return nil
+// Well-known node labels read by applyNodeMetadata.
+const (
+	labelRegion            = "topology.kubernetes.io/region"
+	labelInstanceType      = "node.kubernetes.io/instance-type"
+	labelInstanceTypeBeta  = "beta.kubernetes.io/instance-type"
+	labelEKSFargateProfile = "eks.amazonaws.com/fargate-profile"
+	capacityTypeFargate    = "FARGATE"
+)
+
+// applyNodeMetadata fills in the node's provider ID and, from well-known
+// labels, its group, region, instance type and capacity type, as live mode
+// does, so that static views (such as -o wide) show them without calling a
+// cloud API. With --show-cloud-provider, cloud metadata replaces them where
+// it has a value.
+func applyNodeMetadata(n *v1.Node, ns *NodeStats) {
+	if n == nil || ns == nil {
+		return
+	}
+	ns.ProviderID = n.Spec.ProviderID
+	nodeLabels := n.Labels
+	ns.NodeGroup = extractNodeGroupFromLabels(nodeLabels)
+	ns.Region = nodeLabels[labelRegion]
+	ns.InstanceType = nodeLabels[labelInstanceType]
+	if ns.InstanceType == "" {
+		ns.InstanceType = nodeLabels[labelInstanceTypeBeta]
+	}
+	ns.CapacityType = extractCapacityTypeFromLabels(nodeLabels)
+	if profile, ok := nodeLabels[labelEKSFargateProfile]; ok {
+		ns.FargateProfile = profile
+		ns.CapacityType = capacityTypeFargate
+	}
 }
 
 func getNodes(ctx context.Context, clientset *kubernetes.Clientset) (nodes *v1.NodeList, err error) {
@@ -611,8 +652,11 @@ func getCloudInfo(ctx context.Context, cache *cloud.Cache, n *v1.Node, ns *NodeS
 		// Also cache under the full providerID to align with live path behavior.
 		cache.Set(ns.ProviderID, md)
 
-		// Map provider-agnostic metadata onto NodeStats.
-		ns.InstanceType = md.InstanceType
+		// Map provider-agnostic metadata onto NodeStats, keeping the values
+		// read from node labels where the metadata has none.
+		if md.InstanceType != "" {
+			ns.InstanceType = md.InstanceType
+		}
 		if md.NodeGroup != "" {
 			ns.NodeGroup = md.NodeGroup
 		}

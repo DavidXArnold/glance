@@ -40,10 +40,16 @@ func SetupLogger() (err error) {
 	return nil
 }
 
-// ParseProviderID returns the cloud provider and associated info.
+// ParseProviderID splits a node's provider ID, such as
+// "aws:///us-west-2a/i-0123", into the provider ("aws") and the
+// slash-separated parts after "//". An ID without a "provider:" prefix
+// returns "" and nil.
 func ParseProviderID(pi string) (cp string, id []string) {
-	s := strings.Split(pi, ":")
-	return s[0], strings.Split(strings.TrimPrefix(s[1], "//"), "/")
+	cp, rest, ok := strings.Cut(pi, ":")
+	if !ok {
+		return "", nil
+	}
+	return cp, strings.Split(strings.TrimPrefix(rest, "//"), "/")
 }
 
 // FormatAge returns a human-readable duration similar to kubectl output.

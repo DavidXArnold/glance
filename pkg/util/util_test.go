@@ -51,6 +51,19 @@ func TestParseProviderID(t *testing.T) {
 			expectedProvider: "test",
 			expectedParts:    []string{"simple"},
 		},
+		{
+			// Used to panic with an index out of range.
+			name:             "No provider prefix",
+			providerID:       "kwok-node-1",
+			expectedProvider: "",
+			expectedParts:    nil,
+		},
+		{
+			name:             "Empty",
+			providerID:       "",
+			expectedProvider: "",
+			expectedParts:    nil,
+		},
 	}
 
 	for _, tt := range tests {

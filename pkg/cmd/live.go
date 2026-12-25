@@ -68,8 +68,11 @@ const (
 	nodeStatusReady    = "Ready"
 	nodeStatusNotReady = "NotReady"
 
-	// Sort mode string constant
+	// Sort mode names, shared by --sort-by in live mode and the static views.
 	sortByStatus = "status"
+	sortByName   = "name"
+	sortByCPU    = "cpu"
+	sortByMemory = "memory"
 
 	// Progress bar thresholds
 	thresholdLow      = 50.0
@@ -232,11 +235,11 @@ Controls will be displayed at the bottom of the screen.`,
 			// Parse sort mode
 			sortMode := SortByStatus
 			switch sortBy {
-			case "name":
+			case sortByName:
 				sortMode = SortByName
-			case "cpu":
+			case sortByCPU:
 				sortMode = SortByCPU
-			case "memory", "mem":
+			case sortByMemory, "mem":
 				sortMode = SortByMemory
 			case sortByStatus:
 				sortMode = SortByStatus
@@ -518,15 +521,15 @@ func handleUIEvent(ctx context.Context, e ui.Event, k8sClient kubernetes.Interfa
 		writeConfigSafe()
 	case "2":
 		state.sortMode = SortByName
-		viper.Set("sort-by", "name")
+		viper.Set("sort-by", sortByName)
 		writeConfigSafe()
 	case "3":
 		state.sortMode = SortByCPU
-		viper.Set("sort-by", "cpu")
+		viper.Set("sort-by", sortByCPU)
 		writeConfigSafe()
 	case "4":
 		state.sortMode = SortByMemory
-		viper.Set("sort-by", "memory")
+		viper.Set("sort-by", sortByMemory)
 		writeConfigSafe()
 	case "<Up>":
 		handleUpArrow(state)
@@ -1035,7 +1038,7 @@ func fetchNamespaceData(
 		headerPods,
 	}
 	if state.showGPU {
-		header = append(header, "GPU REQ/LIMIT")
+		header = append(header, headerGPURequests)
 	}
 
 	namespaces, err := state.lister.ListNamespaces(ctx)
@@ -1236,7 +1239,7 @@ func fetchPodData(
 	}
 	if state.showGPU {
 		// Insert GPU column before STATUS
-		header = append(header[:len(header)-1], "GPU REQ/LIMIT", header[len(header)-1])
+		header = append(header[:len(header)-1], headerGPURequests, header[len(header)-1])
 	}
 
 	pods, err := state.lister.ListPods(ctx, namespace, nil, nil)
@@ -1314,7 +1317,7 @@ func buildNodeHeader(state *LiveState) []string {
 		header = append(header, "VERSION")
 	}
 	if state.showNodeAge {
-		header = append(header, "AGE")
+		header = append(header, headerAge)
 	}
 	if state.showNodeGroup {
 		header = append(header, "NODE GROUP/POOL")
@@ -1852,11 +1855,11 @@ func getSortModeString(mode SortMode) string {
 	case SortByStatus:
 		return sortByStatus
 	case SortByName:
-		return "name"
+		return sortByName
 	case SortByCPU:
-		return "cpu"
+		return sortByCPU
 	case SortByMemory:
-		return "memory"
+		return sortByMemory
 	default:
 		return sortByStatus
 	}
@@ -2687,15 +2690,7 @@ func formatPodRow(ps *PodSummaryRow, state *LiveState) ([]string, ResourceMetric
 		formatUsageRatio(ps.MemUsage, ps.MemLimit, true, raw, ps.NoUsage),
 	}
 	if state.showGPU {
-		if ps.GPUReq != nil && ps.GPUReq.Value() > 0 {
-			gpuLimVal := int64(0)
-			if ps.GPULimit != nil {
-				gpuLimVal = ps.GPULimit.Value()
-			}
-			row = append(row, fmt.Sprintf("%d / %d", ps.GPUReq.Value(), gpuLimVal))
-		} else {
-			row = append(row, "—")
-		}
+		row = append(row, formatGPURequests(ps.GPUReq, ps.GPULimit))
 	}
 	row = append(row, getStatusIcon(ps.Status)+ps.Status)
 

@@ -15,16 +15,13 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"time"
 
 	pt "github.com/jedib0t/go-pretty/v6/table"
 	"github.com/jedib0t/go-pretty/v6/text"
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 	core "gitlab.com/davidxarnold/glance/pkg/core"
 	glanceutil "gitlab.com/davidxarnold/glance/pkg/util"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -49,10 +46,16 @@ Reports, per GPU model and accelerator type:
   - free devices stuck on cordoned or NotReady nodes
 
 Allocation is based on pod requests; it does not measure GPU utilization.
---selector and --field-selector filter nodes. Supports -o txt|pretty|json.`,
+--selector and --field-selector filter nodes. Supports -o txt|pretty|wide|json|yaml
+(wide is the same as txt).`,
+		Args:          cobra.NoArgs,
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			opts, err := parseOutputOptions(cmd, staticOutputFormats)
+			if err != nil {
+				return err
+			}
 			rc, err := gc.configFlags.ToRESTConfig()
 			if err != nil {
 				return fmt.Errorf("failed to get kubernetes config: %w", err)
@@ -66,7 +69,7 @@ Allocation is based on pod requests; it does not measure GPU utilization.
 			if err != nil {
 				return err
 			}
-			return renderGPUReport(os.Stdout, &report, viper.GetString("output"))
+			return renderGPUReport(cmd.OutOrStdout(), &report, opts)
 		},
 	}
 }
@@ -100,15 +103,10 @@ var gpuFindingTitles = map[string]string{
 	core.FindingPendingNoSpace: "Not enough GPUs",
 }
 
-// renderGPUReport writes the report as txt, pretty, or json.
-func renderGPUReport(w io.Writer, r *core.GPUReport, output string) error {
-	if output == outputFormatJSON {
-		b, err := json.MarshalIndent(r, "", "\t")
-		if err != nil {
-			return fmt.Errorf("failed to render gpu report JSON output: %w", err)
-		}
-		_, err = fmt.Fprintln(w, string(b))
-		return err
+// renderGPUReport writes the report as tables, JSON, or YAML.
+func renderGPUReport(w io.Writer, r *core.GPUReport, opts outputOptions) error {
+	if opts.structured() {
+		return writeStructured(w, r, opts.format)
 	}
 
 	if len(r.Nodes) == 0 {
@@ -116,10 +114,8 @@ func renderGPUReport(w io.Writer, r *core.GPUReport, output string) error {
 		return err
 	}
 
-	style := pt.StyleLight
-	if output == outputFormatPretty {
-		style = pt.StyleRounded
-	}
+	output := opts.format
+	style := opts.tableStyle()
 	newTable := func(title string) pt.Writer {
 		t := pt.NewWriter()
 		t.SetOutputMirror(w)

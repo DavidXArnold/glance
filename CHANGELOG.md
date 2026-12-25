@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `-o yaml` for every static view (the node view, `pods`, `deployments`, `gpus`, and `efficiency`), with the same field names as `-o json` (#45).
+- `-o wide` shows every optional column without separate flags. For nodes it adds VERSION, AGE, GROUP, the GPU columns, and PROVIDER, REGION, INSTANCE TYPE and CAPACITY, read from the node's provider ID and labels rather than a cloud API. For pods it adds the GPU column, QOS, NODE and AGE, and for deployments the GPU column and AGE (#45).
+- `--no-headers` prints only the table rows, without title, headers, borders or totals, as plain space-aligned columns with `<none>` for empty cells, like kubectl. It works on the node view, `pods`, `deployments`, and `efficiency` (#45).
+- `kubectl glance pods` and `kubectl glance deployments` accept `--sort-by`: `namespace` (the default), `name`, `cpu` or `memory` (highest first: usage for pods, requests for deployments), or `status` (unhealthy first) (#45).
+- The pods JSON includes each pod's `Node`, `QOSClass`, and `CreationTime`, deployments include `CreationTime`, and the node view's JSON includes `ProviderID` and the node group, region, instance type, and capacity type from node labels.
+
+### Changed
+- An unknown `-o` or `--sort-by` value is an error, reported before glance contacts the cluster; glance used to fall back to a table silently. `-o` is no longer case-sensitive. `pods`, `deployments`, `gpus`, and `efficiency` reject `dash`, `pie`, and `chart`, which only rendered as tables there, and `pods`, `deployments`, and `gpus` reject extra arguments.
+
+### Fixed
+- The static node view's `--show-node-group` column shows the node group or pool from node labels (EKS, GKE, AKS, kops), as live mode does; it was empty unless `--show-cloud-provider` fetched cloud metadata.
+- Nodes whose provider ID has no `provider://` prefix no longer crash live mode at startup or the static view with `--show-cloud-provider`.
+
 ## [0.5.1] - 2026-12-11
 
 ### Fixed

@@ -137,14 +137,27 @@ These commands support the same selectors and output formats as the root
 command:
 
 ```shell
-# Filter by labels and show JSON for scripting
+# Filter by labels and show JSON (or YAML) for scripting
 kubectl glance pods -l app=myapp -o json
+kubectl glance pods -l app=myapp -o yaml
 
 # Field selector + pretty output
 kubectl glance deployments \
   --field-selector metadata.namespace=prod \
   -o pretty
+
+# Busiest pods first, with QoS class, node and age (-o wide)
+kubectl glance pods -A --sort-by cpu -o wide
+
+# Deployments that are not fully ready first
+kubectl glance deployments -A --sort-by status
 ```
+
+`pods` and `deployments` sort with `--sort-by`: `namespace` (the default:
+namespace, then name), `name`, `cpu` and `memory` (highest first; pods by
+usage, with pods that have no metrics last, and deployments by requests), or
+`status` (pods that are not Running or Completed, and deployments with
+replicas that are not ready, first).
 
 **Example Output (nodes, `-o pretty`):**
 ```
@@ -183,10 +196,34 @@ Choose from multiple output formats to suit your workflow:
 |--------|------|-------------|
 | **Pretty** | `pretty` (default) | Colorful table with cluster summary, progress bars, and status icons |
 | **Text** | `txt` | Clean ASCII table with borders, utilization percentages, and capacity summary |
+| **Wide** | `wide` | `txt` with every optional column, without separate flags |
 | **JSON** | `json` | Machine-readable JSON for scripting/automation |
-| **Dashboard** | `dash` | Terminal dashboard with visual elements |
-| **Pie Chart** | `pie` | Resource allocation pie chart visualization |
-| **Chart** | `chart` | Resource usage charts and graphs |
+| **YAML** | `yaml` | The same data and field names as JSON, as YAML |
+| **Dashboard** | `dash` | Terminal dashboard with visual elements (node view only) |
+| **Pie Chart** | `pie` | Resource allocation pie chart visualization (node view only) |
+| **Chart** | `chart` | Not implemented yet (node view only) |
+
+`-o wide` adds, for nodes: VERSION, AGE, GROUP, the GPU columns, and PROVIDER,
+REGION, INSTANCE TYPE and CAPACITY. These come from the node's provider ID and
+well-known labels (`eks.amazonaws.com/nodegroup`, `cloud.google.com/gke-nodepool`,
+`agentpool`, `kops.k8s.io/instancegroup`, `topology.kubernetes.io/region`,
+`node.kubernetes.io/instance-type`, and the EKS, Karpenter and GKE spot labels),
+so wide output does not call a cloud API; add `--show-cloud-provider` for
+metadata from the AWS or GCP API. For pods, wide adds the GPU column, QOS, NODE
+and AGE; for deployments, the GPU column and AGE. Wide columns come last, so
+the other columns keep their positions. `gpus` and `efficiency` have no
+optional columns, so `wide` is the same as `txt` there.
+
+`--no-headers` prints only the table rows, without title, column headers,
+borders, totals or summary, as plain space-aligned columns like `kubectl
+--no-headers`. Empty cells print as `<none>`, so every row has the same number
+of fields. It works with `txt`, `pretty` and `wide`, on the node view, `pods`,
+`deployments` and `efficiency`; JSON and YAML ignore it. Some cells contain
+spaces (such as `250m / 1.0`); for individual values, use `-o json` or
+`-o yaml`.
+
+An unknown `-o` value is an error (`invalid output format "yml": use one of
+...`) rather than a fallback to another format.
 
 **Examples:**
 ```shell
@@ -196,8 +233,15 @@ kubectl glance
 # Simple text output with ASCII borders
 kubectl glance -o txt
 
-# JSON output for automation
+# Every node column: version, age, group, GPU, provider, region, instance type
+kubectl glance -o wide
+
+# One plain line per node, for scripts
+kubectl glance --no-headers | awk '{print $1, $2}'
+
+# JSON or YAML output for automation
 kubectl glance -o json | jq '.Totals.TotalUsageCPU'
+kubectl glance -o yaml
 
 # Visual dashboard
 kubectl glance -o dash
@@ -541,6 +585,35 @@ kubectl glance -o txt
 - Node status column (Ready/NotReady)
 - Cluster capacity summary section
 
+### Wide Format
+The text table with every optional column, as with `kubectl get -o wide`.
+Nodes get VERSION, AGE, GROUP, the GPU columns, and PROVIDER, REGION,
+INSTANCE TYPE and CAPACITY, read from the node's provider ID and labels;
+pods get the GPU column, QOS, NODE and AGE; deployments get the GPU column
+and AGE.
+
+```shell
+kubectl glance -o wide
+kubectl glance pods -A -o wide
+```
+
+### Plain rows for scripts (`--no-headers`)
+With `--no-headers`, the `txt`, `pretty` and `wide` tables print only their
+rows: no title, column headers, borders, totals or summary. Columns are
+separated by spaces and empty cells print as `<none>`, like `kubectl
+--no-headers`.
+
+```shell
+# Names of nodes that are not Ready
+kubectl glance --no-headers | awk '$2 != "Ready" {print $1}'
+
+# Count pods per namespace
+kubectl glance pods -A --no-headers | awk '{print $1}' | sort | uniq -c
+
+# Ten busiest pods by memory
+kubectl glance pods -A --sort-by memory --no-headers | head -10
+```
+
 ### Pretty Format (default)
 Full-featured colored output with cluster summary dashboard, progress bars, and status indicators. Best for interactive terminal sessions.
 
@@ -604,6 +677,20 @@ kubectl glance -o json | jq '.Totals.GPUGroups'
 }
 ```
 
+`ProviderID` comes from the node spec, and `NodeGroup`, `Region`,
+`InstanceType` and `CapacityType` from well-known node labels; with
+`--show-cloud-provider`, metadata from the AWS or GCP API replaces them where
+it has a value.
+
+### YAML Format
+The same data and field names as `-o json`, as YAML, for every static view:
+
+```shell
+kubectl glance -o yaml
+kubectl glance pods -n production -o yaml
+kubectl glance efficiency -A -o yaml
+```
+
 ### Dashboard Format
 Terminal-based dashboard with visual elements and organized sections.
 
@@ -617,10 +704,10 @@ Visual representations of resource utilization:
 ```shell
 # Pie chart showing resource distribution
 kubectl glance -o pie
-
-# Bar charts and graphs
-kubectl glance -o chart
 ```
+
+`-o chart` is reserved for charts that are not implemented yet; it exits with
+an error.
 
 ## Filtering and Selection
 
@@ -718,7 +805,8 @@ kubectl glance -o json \
 
 | Flag | Short | Default | Description |
 |------|-------|---------|-------------|
-| `--output` | `-o` | `pretty` | Output format: `txt`, `pretty`, `json`, `dash`, `pie`, `chart` |
+| `--output` | `-o` | `pretty` | Output format: `txt`, `pretty`, `wide`, `json`, `yaml`, and for the node view `dash`, `pie`, `chart`. Unknown values are an error |
+| `--no-headers` | | `false` | Print only the table rows (no title, headers, borders or totals) for `txt`, `pretty` and `wide`; node view, `pods`, `deployments` and `efficiency` |
 | `--selector` | `-l` | | Label selector (e.g., `app=nginx`) |
 | `--field-selector` | | | Field selector (e.g., `metadata.name=node-1`) |
 | `--show-cloud-provider` | `-c` | `false` | Show cloud provider columns (AWS/GCP instance type, region, capacity type) |
@@ -741,6 +829,10 @@ Standard kubectl flags are also accepted: `--context`, `--kubeconfig`,
 to `-n/--namespace` (default: your kubeconfig context's namespace), or to all
 namespaces with `-A/--all-namespaces`; `gpus` covers all namespaces and applies
 the selectors to nodes.
+
+`kubectl glance pods` and `kubectl glance deployments` also have `--sort-by`
+(`namespace`, the default; `name`; `cpu` and `memory`, highest first, by usage
+for pods and by requests for deployments; `status`, unhealthy first).
 
 `kubectl glance efficiency` also has `--by` (`workload`, `pod`, `namespace`; default
 `workload`) and `--sort-by` (`cpu` or `memory` for the most unused first, `findings`,
@@ -791,7 +883,7 @@ Create `~/.glance/config` for persistent configuration (YAML format). This file 
 
 ```yaml
 selector: "environment=production"
-output: pretty
+output: pretty  # txt, pretty, wide, json or yaml (dash and pie for the node view)
 # show-cloud-provider defaults to false when omitted
 # set explicitly to true/false to control behavior
 show-cloud-provider: true
@@ -904,6 +996,14 @@ kubectl glance --raw -o json | jq '{
   usedMemory: .Totals.TotalUsageMemory,
   gpus: .Totals.GPUGroups
 }' > capacity-$(date +%Y%m%d).json
+```
+
+```bash
+#!/bin/bash
+# Pods without a node yet (pending), from the wide plain rows: NODE is the
+# second-to-last column and prints as <none> when empty
+
+kubectl glance pods -A -o wide --no-headers | awk '$(NF-1) == "<none>" {print $1 "/" $2}'
 ```
 
 ## Requirements

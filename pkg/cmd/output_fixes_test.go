@@ -42,7 +42,7 @@ func TestTotalsKeepUnitCase(t *testing.T) {
 		TotalAllocatedMemoryRequests: &mem, TotalAllocatedMemoryLimits: &mem,
 	}
 	outputs := map[string]string{
-		"txt":    captureOutput(func() { table(&nm, totals) }),
+		"txt":    captureOutput(func() { table(&nm, totals, nodeColumnsFor(outputOptions{format: outputFormatTxt})) }),
 		"pretty": captureOutput(func() { _ = renderPretty(&nm, totals) }),
 	}
 	for name, out := range outputs {

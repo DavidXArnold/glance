@@ -64,7 +64,7 @@ func TestCollectAndRenderGPUReport(t *testing.T) {
 	}
 
 	var txt bytes.Buffer
-	if err := renderGPUReport(&txt, &report, "txt"); err != nil {
+	if err := renderGPUReport(&txt, &report, outputOptions{format: outputFormatTxt}); err != nil {
 		t.Fatalf("render txt: %v", err)
 	}
 	out := txt.String()
@@ -80,7 +80,7 @@ func TestCollectAndRenderGPUReport(t *testing.T) {
 	}
 
 	var js bytes.Buffer
-	if err := renderGPUReport(&js, &report, outputFormatJSON); err != nil {
+	if err := renderGPUReport(&js, &report, outputOptions{format: outputFormatJSON}); err != nil {
 		t.Fatalf("render json: %v", err)
 	}
 	var decoded core.GPUReport
@@ -92,7 +92,7 @@ func TestCollectAndRenderGPUReport(t *testing.T) {
 	}
 
 	var pretty bytes.Buffer
-	if err := renderGPUReport(&pretty, &report, outputFormatPretty); err != nil {
+	if err := renderGPUReport(&pretty, &report, outputOptions{format: outputFormatPretty}); err != nil {
 		t.Fatalf("render pretty: %v", err)
 	}
 	if !strings.Contains(pretty.String(), "╭") {
@@ -103,7 +103,7 @@ func TestCollectAndRenderGPUReport(t *testing.T) {
 func TestRenderGPUReport_NoGPUs(t *testing.T) {
 	r := core.BuildGPUReport(nil, nil, metav1.Now().Time)
 	var buf bytes.Buffer
-	if err := renderGPUReport(&buf, &r, "txt"); err != nil {
+	if err := renderGPUReport(&buf, &r, outputOptions{format: outputFormatTxt}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if got := strings.TrimSpace(buf.String()); got != "No GPU or accelerator nodes found." {

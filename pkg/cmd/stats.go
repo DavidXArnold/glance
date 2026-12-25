@@ -9,6 +9,7 @@ package cmd
 
 import (
 	"context"
+	"time"
 
 	log "github.com/sirupsen/logrus"
 	core "gitlab.com/davidxarnold/glance/pkg/core"
@@ -36,6 +37,11 @@ type PodSummaryRow struct {
 	GPUReq    *resource.Quantity
 	GPULimit  *resource.Quantity
 	Status    string
+	// Node is the node the pod is scheduled on ("" while pending).
+	Node string `json:",omitempty"`
+	// QOSClass is Guaranteed, Burstable or BestEffort.
+	QOSClass     string `json:",omitempty"`
+	CreationTime time.Time
 
 	// NoUsage is set when the pod should be using resources but no metrics
 	// were reported for it, so its zero usage means unknown.
@@ -44,18 +50,19 @@ type PodSummaryRow struct {
 
 // DeploymentSummaryRow holds the textual columns and metrics for a single deployment in a static view.
 type DeploymentSummaryRow struct {
-	Namespace string
-	Name      string
-	Replicas  int32
-	Ready     int32
-	Available int32
-	CPUReq    *resource.Quantity
-	CPULimit  *resource.Quantity
-	MemReq    *resource.Quantity
-	MemLimit  *resource.Quantity
-	GPUReq    *resource.Quantity
-	GPULimit  *resource.Quantity
-	Status    string
+	Namespace    string
+	Name         string
+	Replicas     int32
+	Ready        int32
+	Available    int32
+	CPUReq       *resource.Quantity
+	CPULimit     *resource.Quantity
+	MemReq       *resource.Quantity
+	MemLimit     *resource.Quantity
+	GPUReq       *resource.Quantity
+	GPULimit     *resource.Quantity
+	Status       string
+	CreationTime time.Time
 }
 
 // CollectPodStats aggregates pod-level resource stats for a given namespace and optional selectors.
@@ -138,18 +145,21 @@ func podSummaryRows(pods []*v1.Pod, podMetrics *metricsv1beta1.PodMetricsList) [
 		status := podStatusReason(pod)
 
 		row := PodSummaryRow{
-			Namespace: pod.Namespace,
-			Name:      pod.Name,
-			CPUReq:    cpuReq,
-			CPULimit:  cpuLimit,
-			CPUUsage:  cpuUsage,
-			MemReq:    memReq,
-			MemLimit:  memLimit,
-			MemUsage:  memUsage,
-			GPUReq:    gpuReq,
-			GPULimit:  gpuLimit,
-			Status:    status,
-			NoUsage:   !hasMetrics && !podFinished(pod),
+			Namespace:    pod.Namespace,
+			Name:         pod.Name,
+			CPUReq:       cpuReq,
+			CPULimit:     cpuLimit,
+			CPUUsage:     cpuUsage,
+			MemReq:       memReq,
+			MemLimit:     memLimit,
+			MemUsage:     memUsage,
+			GPUReq:       gpuReq,
+			GPULimit:     gpuLimit,
+			Status:       status,
+			Node:         pod.Spec.NodeName,
+			QOSClass:     string(pod.Status.QOSClass),
+			CreationTime: pod.CreationTimestamp.Time,
+			NoUsage:      !hasMetrics && !podFinished(pod),
 		}
 
 		rows = append(rows, row)
@@ -225,18 +235,19 @@ func CollectDeploymentStats(
 		}
 
 		row := DeploymentSummaryRow{
-			Namespace: deploy.Namespace,
-			Name:      deploy.Name,
-			Replicas:  replicas,
-			Ready:     deploy.Status.ReadyReplicas,
-			Available: deploy.Status.AvailableReplicas,
-			CPUReq:    cpuReq,
-			CPULimit:  cpuLimit,
-			MemReq:    memReq,
-			MemLimit:  memLimit,
-			GPUReq:    gpuReq,
-			GPULimit:  gpuLimit,
-			Status:    status,
+			Namespace:    deploy.Namespace,
+			Name:         deploy.Name,
+			Replicas:     replicas,
+			Ready:        deploy.Status.ReadyReplicas,
+			Available:    deploy.Status.AvailableReplicas,
+			CPUReq:       cpuReq,
+			CPULimit:     cpuLimit,
+			MemReq:       memReq,
+			MemLimit:     memLimit,
+			GPUReq:       gpuReq,
+			GPULimit:     gpuLimit,
+			Status:       status,
+			CreationTime: deploy.CreationTimestamp.Time,
 		}
 
 		rows = append(rows, row)

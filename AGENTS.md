@@ -23,6 +23,7 @@ High-level layering (current state):
   - `stats.go` – shared aggregation helpers (`CollectPodStats`, `CollectDeploymentStats`) used by both static and live paths. Scans containers for GPU extended resources via `core.IsGPUResource`.
   - `types.go` – compatibility type aliases that re-export `pkg/core` types for callers importing `pkg/cmd`.
   - `watch.go` – `clusterLister` interface with two implementations: `WatchCache` (shared informers; used by live mode, strips unused fields, falls back to the API when a watch is forbidden) and `apiLister` (direct List calls; static commands and the `--watch-cache=false` fallback). Live view fetchers read nodes/pods/namespaces only through `state.lister`.
+  - `output.go` – `-o` parsing and validation (`parseOutputOptions`, run before contacting the cluster), the JSON/YAML writer, and the plain rows printed with `--no-headers`. Static renderers build `[]string` rows and hand them to `writeTable`. `--no-headers` is read from each command's flags, not viper, since several commands define it.
   - `efficiency.go` – `kubectl glance efficiency` and the live `e` toggle; both render `core.BuildEfficiencyReport` (`pkg/core/efficiency.go`), which holds the thresholds and grouping.
   - `metrics_cache.go` – `metricsCache`, which live mode uses to fetch node/pod metrics at most every 10s.
   - Contexts: `cmd/glance.go` runs the root command with a SIGINT/SIGTERM-cancelled context; use `cmd.Context()` in `RunE` and pass it down rather than `context.Background()`.
