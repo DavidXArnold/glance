@@ -29,7 +29,8 @@ func NewPodsCmd(gc *GlanceConfig) *cobra.Command {
 This mirrors the live Pods view but runs once and exits, suitable for scripting.
 Uses the kubeconfig context's namespace; pass -n to pick one or -A for all namespaces.
 Respects --selector and --field-selector. Supports -o txt|pretty|wide|json|yaml;
-wide adds the QoS class, node and age, and --no-headers prints only the rows.`,
+wide adds the GPU column, QoS class, node and age, and --no-headers prints only
+the rows.`,
 		Args:          cobra.NoArgs,
 		SilenceErrors: true,
 		SilenceUsage:  true,
@@ -70,7 +71,7 @@ wide adds the QoS class, node and age, and --no-headers prints only the rows.`,
 	}
 
 	addAllNamespacesFlag(cmd, &allNamespaces)
-	addStaticSortFlag(cmd, &sortBy, "cpu and memory sort by usage")
+	addStaticSortFlag(cmd, &sortBy, "by usage")
 	addNoHeadersFlag(cmd)
 	return cmd
 }
@@ -142,7 +143,7 @@ wide adds the GPU column and age, and --no-headers prints only the rows.`,
 	}
 
 	addAllNamespacesFlag(cmd, &allNamespaces)
-	addStaticSortFlag(cmd, &sortBy, "cpu and memory sort by requests")
+	addStaticSortFlag(cmd, &sortBy, "by requests")
 	addNoHeadersFlag(cmd)
 	return cmd
 }
@@ -201,10 +202,10 @@ const (
 )
 
 // addStaticSortFlag adds --sort-by to a static pods or deployments command.
-// resourceNote says what cpu and memory sort by.
+// resourceNote says what cpu and memory sort by, such as "by usage".
 func addStaticSortFlag(cmd *cobra.Command, sortBy *string, resourceNote string) {
 	cmd.Flags().StringVar(sortBy, "sort-by", string(staticSortNamespace),
-		"Sort by: namespace, name, cpu, memory (highest first; "+resourceNote+"), "+
+		"Sort by: namespace, name, cpu or memory (highest first, "+resourceNote+"), "+
 			"or status (unhealthy first)")
 }
 

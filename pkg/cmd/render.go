@@ -114,8 +114,8 @@ func renderPodsStatic(w io.Writer, rows []PodSummaryRow, opts outputOptions) err
 }
 
 // podTable returns the header and rows of the static pods table. The GPU
-// column appears with --show-gpu or -o wide, and wide adds QoS class, node
-// and age at the end so that the other columns keep their positions.
+// column appears with --show-gpu or -o wide, and wide also adds the QoS
+// class, node and age at the end.
 func podTable(rows []PodSummaryRow, wide, showGPU, raw bool) ([]string, [][]string) {
 	showGPU = showGPU || wide
 	header := []string{

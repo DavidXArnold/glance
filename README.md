@@ -210,9 +210,11 @@ well-known labels (`eks.amazonaws.com/nodegroup`, `cloud.google.com/gke-nodepool
 `node.kubernetes.io/instance-type`, and the EKS, Karpenter and GKE spot labels),
 so wide output does not call a cloud API; add `--show-cloud-provider` for
 metadata from the AWS or GCP API. For pods, wide adds the GPU column, QOS, NODE
-and AGE; for deployments, the GPU column and AGE. Wide columns come last, so
-the other columns keep their positions. `gpus` and `efficiency` have no
-optional columns, so `wide` is the same as `txt` there.
+and AGE; for deployments, the GPU column and AGE. The optional columns appear
+where their flags (such as `--show-node-age` and `--show-gpu`) put them, and
+the pod and deployment columns that have no flag (QOS, NODE, AGE) come last.
+`gpus` and `efficiency` have no optional columns, so `wide` is the same as
+`txt` there.
 
 `--no-headers` prints only the table rows, without title, column headers,
 borders, totals or summary, as plain space-aligned columns like `kubectl
