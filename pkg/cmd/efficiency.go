@@ -2,16 +2,13 @@ package cmd
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	pt "github.com/jedib0t/go-pretty/v6/table"
 	log "github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 	core "gitlab.com/davidxarnold/glance/pkg/core"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/fields"
@@ -68,11 +65,16 @@ are counted but not compared, and finished pods are skipped.
 
 Uses the kubeconfig context's namespace; pass -n to pick one or -A for all
 namespaces. --selector and --field-selector filter pods. Supports
--o txt|pretty|json.`,
+-o txt|pretty|wide|json|yaml (wide is the same as txt), and --no-headers
+prints only the rows.`,
 		Args:          cobra.NoArgs,
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			opts, err := parseOutputOptions(cmd, staticOutputFormats)
+			if err != nil {
+				return err
+			}
 			group, err := parseEfficiencyGroup(by)
 			if err != nil {
 				return err
@@ -102,11 +104,12 @@ namespaces. --selector and --field-selector filter pods. Supports
 				return err
 			}
 			report.Sort(order)
-			return renderEfficiencyReport(os.Stdout, &report, viper.GetString("output"))
+			return renderEfficiencyReport(cmd.OutOrStdout(), &report, opts)
 		},
 	}
 
 	addAllNamespacesFlag(cmd, &allNamespaces)
+	addNoHeadersFlag(cmd)
 	cmd.Flags().StringVar(&by, "by", string(core.GroupByWorkload), "Group by: workload, pod, namespace")
 	cmd.Flags().StringVar(&sortBy, "sort-by", string(core.EfficiencySortCPU),
 		"Sort by: cpu (most unused CPU first), memory (most unused memory first), findings, name")
@@ -155,67 +158,58 @@ func collectEfficiencyReport(
 	return core.BuildEfficiencyReport(pods, podMetrics, by), nil
 }
 
-// renderEfficiencyReport writes the report as txt, pretty, or json.
-func renderEfficiencyReport(w io.Writer, r *core.EfficiencyReport, output string) error {
-	if output == outputFormatJSON {
-		b, err := json.MarshalIndent(r, "", "\t")
-		if err != nil {
-			return fmt.Errorf("failed to render efficiency JSON output: %w", err)
-		}
-		_, err = fmt.Fprintln(w, string(b))
-		return err
+// renderEfficiencyReport writes the report as a table, JSON, or YAML. With
+// --no-headers it prints only the rows, and nothing when there are none.
+func renderEfficiencyReport(w io.Writer, r *core.EfficiencyReport, opts outputOptions) error {
+	if opts.structured() {
+		return writeStructured(w, r, opts.format)
 	}
 
-	if len(r.Rows) == 0 {
-		_, err := fmt.Fprintln(w, "No running or pending pods found.")
-		return err
-	}
-
-	t := pt.NewWriter()
-	t.SetOutputMirror(w)
-	t.SetStyle(pt.StyleLight)
-	if output == outputFormatPretty {
-		t.SetStyle(pt.StyleRounded)
-	}
-	keepFooterCase(t)
-
-	header := pt.Row{headerNamespace}
-	footer := pt.Row{"TOTAL"}
-	if r.GroupBy != core.GroupByNamespace {
-		header = append(header, strings.ToUpper(string(r.GroupBy)))
-		footer = append(footer, "")
-	}
-	for _, c := range efficiencyColumns(r.GroupBy) {
-		header = append(header, c)
-	}
-	t.AppendHeader(header)
-
-	raw := viper.GetBool("show-raw") || viper.GetBool("exact")
+	raw := showRawValues()
+	rows := make([][]string, 0, len(r.Rows))
 	for i := range r.Rows {
 		e := &r.Rows[i]
-		row := pt.Row{e.Namespace}
+		row := []string{e.Namespace}
 		switch r.GroupBy {
 		case core.GroupByWorkload:
 			row = append(row, strings.ToLower(e.Kind)+"/"+e.Name)
 		case core.GroupByPod:
 			row = append(row, e.Name)
 		}
-		t.AppendRow(appendCells(row, efficiencyCells(e, r.GroupBy, raw)))
+		rows = append(rows, append(row, efficiencyCells(e, r.GroupBy, raw)...))
 	}
-	t.AppendFooter(appendCells(footer, efficiencyCells(&r.Total, r.GroupBy, raw)))
+	if opts.plain() {
+		return writePlainRows(w, rows)
+	}
+
+	if len(rows) == 0 {
+		_, err := fmt.Fprintln(w, "No running or pending pods found.")
+		return err
+	}
+
+	header := []string{headerNamespace}
+	footer := []string{"TOTAL"}
+	if r.GroupBy != core.GroupByNamespace {
+		header = append(header, strings.ToUpper(string(r.GroupBy)))
+		footer = append(footer, "")
+	}
+	header = append(header, efficiencyColumns(r.GroupBy)...)
+
+	t := pt.NewWriter()
+	t.SetOutputMirror(w)
+	t.SetStyle(opts.tableStyle())
+	keepFooterCase(t)
+	t.AppendHeader(tableRow(header))
+	for _, row := range rows {
+		t.AppendRow(tableRow(row))
+	}
+	t.AppendFooter(tableRow(append(footer, efficiencyCells(&r.Total, r.GroupBy, raw)...)))
 	t.Render()
 
 	if unmeasured := r.Total.Pods - r.Total.MeasuredPods; unmeasured > 0 {
 		_, _ = fmt.Fprintf(w, "%d of %d pods have no metrics and are not compared.\n", unmeasured, r.Total.Pods)
 	}
 	return nil
-}
-
-func appendCells(row pt.Row, cells []string) pt.Row {
-	for _, c := range cells {
-		row = append(row, c)
-	}
-	return row
 }
 
 // efficiencyCells formats a row's efficiencyColumns.

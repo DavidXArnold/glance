@@ -319,7 +319,7 @@ func TestStaticTableNodeColumnVisibility(t *testing.T) {
 
 	t.Run("default shows version only", func(t *testing.T) {
 		viper.Reset()
-		out := captureOutput(func() { table(nm, totals) })
+		out := captureOutput(func() { table(nm, totals, nodeColumnsFor(outputOptions{format: outputFormatTxt})) })
 
 		if !strings.Contains(out, "VERSION") {
 			t.Fatalf("expected VERSION column by default")
@@ -335,7 +335,7 @@ func TestStaticTableNodeColumnVisibility(t *testing.T) {
 	t.Run("hide version when explicitly disabled", func(t *testing.T) {
 		viper.Reset()
 		viper.Set("show-node-version", false)
-		out := captureOutput(func() { table(nm, totals) })
+		out := captureOutput(func() { table(nm, totals, nodeColumnsFor(outputOptions{format: outputFormatTxt})) })
 
 		if strings.Contains(out, "VERSION") {
 			t.Fatalf("expected VERSION column to be hidden when show-node-version=false")
@@ -346,7 +346,7 @@ func TestStaticTableNodeColumnVisibility(t *testing.T) {
 		viper.Reset()
 		viper.Set("show-node-age", true)
 		viper.Set("show-node-group", true)
-		out := captureOutput(func() { table(nm, totals) })
+		out := captureOutput(func() { table(nm, totals, nodeColumnsFor(outputOptions{format: outputFormatTxt})) })
 
 		if !strings.Contains(out, "AGE") {
 			t.Fatalf("expected AGE column when show-node-age=true")
@@ -552,12 +552,12 @@ func TestRenderWithoutMetrics(t *testing.T) {
 		TotalAllocatedMemoryLimits:   resource.NewQuantity(0, resource.BinarySI),
 	}
 
-	row := buildTableRow("n1", node, false, false, false, false, false)
-	footer := buildTableFooter(totals, 1, false, false, false, false, false)
+	row := buildTableRow("n1", node, nodeColumns{})
+	footer := buildTableFooter(totals, 1, nodeColumns{})
 	// Columns: name, status, cpu req, cpu lim, cpu use, cpu %, mem req, mem lim, mem use, mem %.
 	for _, r := range []struct {
 		name string
-		row  []interface{}
+		row  []string
 	}{{"node row", row}, {"footer", footer}} {
 		if r.row[4] != usageNA || r.row[8] != usageNA {
 			t.Errorf("%s usage cells = %v / %v, want %q", r.name, r.row[4], r.row[8], usageNA)

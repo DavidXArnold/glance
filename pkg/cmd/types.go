@@ -28,6 +28,8 @@ import (
 type GlanceConfig struct {
 	configFlags *genericclioptions.ConfigFlags
 	restConfig  *rest.Config
+	// output is how the node view prints its result (-o, --no-headers).
+	output outputOptions
 	genericclioptions.IOStreams
 }
 
@@ -58,6 +60,9 @@ const (
 	headerPod            = "POD"
 	headerPods           = "PODS"
 	headerDeployment     = "DEPLOYMENT"
+	headerGPURequests    = "GPU REQ/LIMIT"
+	headerAge            = "AGE"
+	headerQOS            = "QOS"
 )
 
 // Structured log field keys used when reporting cloud metadata lookups.

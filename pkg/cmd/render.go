@@ -14,18 +14,18 @@ limitations under the License.
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	// _ "github.com/go-echarts/go-echarts/v2"
 	ui "github.com/gizak/termui/v3"
 	"github.com/gizak/termui/v3/widgets"
 	pt "github.com/jedib0t/go-pretty/v6/table"
 	"github.com/jedib0t/go-pretty/v6/text"
-	log "github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
 	core "gitlab.com/davidxarnold/glance/pkg/core"
 	glanceutil "gitlab.com/davidxarnold/glance/pkg/util"
@@ -37,9 +37,6 @@ const (
 	minBoxWidth     = 60
 	maxBoxWidth     = 120
 	defaultBoxWidth = 80
-
-	outputFormatJSON   = "json"
-	outputFormatPretty = "pretty"
 )
 
 const ctlC = "<C-c>"
@@ -84,182 +81,178 @@ func formatResourceRatioFromStrings(usedStr, totalStr string, isMemory, showRaw 
 	return formatResourceRatio(&used, &total, isMemory, showRaw)
 }
 
-func render(nm *core.NodeMap, c *core.Totals) error {
-	switch viper.GetString("output") {
-	case outputFormatJSON:
-		return renderJSON(nm, c)
+// render prints the node view in the requested format.
+func render(nm *core.NodeMap, c *core.Totals, opts outputOptions) error {
+	switch {
+	case opts.structured():
+		return writeStructured(os.Stdout, core.NewSnapshot(*nm, *c), opts.format)
+	case opts.plain():
+		return writePlainRows(os.Stdout, nodeTableRows(nm, nodeColumnsFor(opts)))
+	}
+	switch opts.format {
 	case outputFormatPretty:
 		return renderPretty(nm, c)
-	case "chart":
+	case outputFormatChart:
 		return chart(nm)
-	case "dash":
+	case outputFormatDash:
 		return dash(nm)
-	case "pie":
+	case outputFormatPie:
 		return pie(nm)
-	default:
-		table(nm, c)
+	default: // txt and wide
+		table(nm, c, nodeColumnsFor(opts))
 		return nil
 	}
 }
 
-// renderPodsStatic renders pod summaries according to the global output format.
-func renderPodsStatic(rows []PodSummaryRow) error {
-	output := viper.GetString("output")
-	if output == outputFormatJSON {
-		b, err := json.MarshalIndent(rows, "", "\t")
-		if err != nil {
-			log.Errorf("failed to marshal pods to JSON: %v", err)
-			return fmt.Errorf("failed to render pods JSON output: %w", err)
-		}
-		fmt.Println(string(b))
-		return nil
+// renderPodsStatic prints pod summaries in the requested format.
+func renderPodsStatic(w io.Writer, rows []PodSummaryRow, opts outputOptions) error {
+	if opts.structured() {
+		return writeStructured(w, rows, opts.format)
 	}
+	header, cells := podTable(rows, opts.wide(), viper.GetBool("show-gpu"), showRawValues())
+	return writeTable(w, header, cells, opts)
+}
 
-	// txt/pretty: use a simple table. We treat both the same for now.
-	t := pt.NewWriter()
-	t.SetOutputMirror(os.Stdout)
-	if output == outputFormatPretty {
-		t.SetStyle(pt.StyleRounded)
-	} else {
-		t.SetStyle(pt.StyleLight)
-	}
-
-	showGPU := viper.GetBool("show-gpu")
-
-	headerRow := pt.Row{
-		headerNamespace,
-		headerPod,
-		headerCPURequests,
-		headerCPUUsage,
-		headerMemoryRequests,
-		headerMemoryUsage,
+// podTable returns the header and rows of the static pods table. The GPU
+// column appears with --show-gpu or -o wide, and wide also adds the QoS
+// class, node and age at the end.
+func podTable(rows []PodSummaryRow, wide, showGPU, raw bool) ([]string, [][]string) {
+	showGPU = showGPU || wide
+	header := []string{
+		headerNamespace, headerPod,
+		headerCPURequests, headerCPUUsage, headerMemoryRequests, headerMemoryUsage,
 	}
 	if showGPU {
-		headerRow = append(headerRow, "GPU REQ/LIMIT")
+		header = append(header, headerGPURequests)
 	}
-	headerRow = append(headerRow, headerStatus)
-	t.AppendHeader(headerRow)
+	header = append(header, headerStatus)
+	if wide {
+		header = append(header, headerQOS, headerNode, headerAge)
+	}
 
-	showRaw := viper.GetBool("show-raw") || viper.GetBool("exact")
-
-	for _, r := range rows {
-		cpuReq := r.CPUReq
-		cpuLimit := r.CPULimit
-		cpuUsage := r.CPUUsage
-		memReq := r.MemReq
-		memLimit := r.MemLimit
-		memUsage := r.MemUsage
-
-		row := pt.Row{
+	cells := make([][]string, 0, len(rows))
+	for i := range rows {
+		r := &rows[i]
+		row := []string{
 			r.Namespace,
 			r.Name,
-			formatResourceRatio(cpuReq, cpuLimit, false, showRaw),
-			formatUsageRatio(cpuUsage, cpuLimit, false, showRaw, r.NoUsage),
-			formatResourceRatio(memReq, memLimit, true, showRaw),
-			formatUsageRatio(memUsage, memLimit, true, showRaw, r.NoUsage),
+			formatResourceRatio(r.CPUReq, r.CPULimit, false, raw),
+			formatUsageRatio(r.CPUUsage, r.CPULimit, false, raw, r.NoUsage),
+			formatResourceRatio(r.MemReq, r.MemLimit, true, raw),
+			formatUsageRatio(r.MemUsage, r.MemLimit, true, raw, r.NoUsage),
 		}
 		if showGPU {
-			if r.GPUReq != nil && r.GPUReq.Value() > 0 {
-				gpuLimVal := int64(0)
-				if r.GPULimit != nil {
-					gpuLimVal = r.GPULimit.Value()
-				}
-				row = append(row, fmt.Sprintf("%d / %d", r.GPUReq.Value(), gpuLimVal))
-			} else {
-				row = append(row, "—")
-			}
+			row = append(row, formatGPURequests(r.GPUReq, r.GPULimit))
 		}
 		row = append(row, r.Status)
-		t.AppendRow(row)
+		if wide {
+			row = append(row, r.QOSClass, r.Node, formatCreationAge(r.CreationTime))
+		}
+		cells = append(cells, row)
 	}
-
-	t.Render()
-	return nil
+	return header, cells
 }
 
-// renderDeploymentsStatic renders deployment summaries according to the global output format.
-func renderDeploymentsStatic(rows []DeploymentSummaryRow) error {
-	output := viper.GetString("output")
-	if output == outputFormatJSON {
-		b, err := json.MarshalIndent(rows, "", "\t")
-		if err != nil {
-			log.Errorf("failed to marshal deployments to JSON: %v", err)
-			return fmt.Errorf("failed to render deployments JSON output: %w", err)
-		}
-		fmt.Println(string(b))
-		return nil
+// renderDeploymentsStatic prints deployment summaries in the requested format.
+func renderDeploymentsStatic(w io.Writer, rows []DeploymentSummaryRow, opts outputOptions) error {
+	if opts.structured() {
+		return writeStructured(w, rows, opts.format)
 	}
+	header, cells := deploymentTable(rows, opts.wide(), viper.GetBool("show-gpu"), showRawValues())
+	return writeTable(w, header, cells, opts)
+}
 
-	t := pt.NewWriter()
-	t.SetOutputMirror(os.Stdout)
-	if output == outputFormatPretty {
-		t.SetStyle(pt.StyleRounded)
-	} else {
-		t.SetStyle(pt.StyleLight)
-	}
-
-	showGPU := viper.GetBool("show-gpu")
-
-	headerRow := pt.Row{
-		headerNamespace,
-		headerDeployment,
-		headerStatus,
-		headerCPURequests,
-		headerMemoryRequests,
-	}
+// deploymentTable returns the header and rows of the static deployments
+// table. The GPU column appears with --show-gpu or -o wide, and wide adds the
+// age at the end.
+func deploymentTable(rows []DeploymentSummaryRow, wide, showGPU, raw bool) ([]string, [][]string) {
+	showGPU = showGPU || wide
+	header := []string{headerNamespace, headerDeployment, headerStatus, headerCPURequests, headerMemoryRequests}
 	if showGPU {
-		headerRow = append(headerRow, "GPU REQ/LIMIT")
+		header = append(header, headerGPURequests)
 	}
-	headerRow = append(headerRow, "REPLICAS", "READY", "AVAILABLE")
-	t.AppendHeader(headerRow)
+	header = append(header, "REPLICAS", "READY", "AVAILABLE")
+	if wide {
+		header = append(header, headerAge)
+	}
 
-	showRaw := viper.GetBool("show-raw") || viper.GetBool("exact")
-
-	for _, r := range rows {
-		cpuReq := r.CPUReq
-		cpuLimit := r.CPULimit
-		memReq := r.MemReq
-		memLimit := r.MemLimit
-
-		row := pt.Row{
+	cells := make([][]string, 0, len(rows))
+	for i := range rows {
+		r := &rows[i]
+		row := []string{
 			r.Namespace,
 			r.Name,
 			r.Status,
-			formatResourceRatio(cpuReq, cpuLimit, false, showRaw),
-			formatResourceRatio(memReq, memLimit, true, showRaw),
+			formatResourceRatio(r.CPUReq, r.CPULimit, false, raw),
+			formatResourceRatio(r.MemReq, r.MemLimit, true, raw),
 		}
 		if showGPU {
-			if r.GPUReq != nil && r.GPUReq.Value() > 0 {
-				gpuLimVal := int64(0)
-				if r.GPULimit != nil {
-					gpuLimVal = r.GPULimit.Value()
-				}
-				row = append(row, fmt.Sprintf("%d / %d", r.GPUReq.Value(), gpuLimVal))
-			} else {
-				row = append(row, "—")
-			}
+			row = append(row, formatGPURequests(r.GPUReq, r.GPULimit))
 		}
 		row = append(row,
 			fmt.Sprintf("%d", r.Replicas),
 			fmt.Sprintf("%d", r.Ready),
 			fmt.Sprintf("%d", r.Available),
 		)
-		t.AppendRow(row)
+		if wide {
+			row = append(row, formatCreationAge(r.CreationTime))
+		}
+		cells = append(cells, row)
 	}
-
-	t.Render()
-	return nil
+	return header, cells
 }
 
-func renderJSON(nm *core.NodeMap, c *core.Totals) error {
-	snapshot := core.NewSnapshot(*nm, *c)
-	g, err := json.MarshalIndent(snapshot, "", "\t")
-	if err != nil {
-		log.Errorf("failed to marshal snapshot to JSON: %v", err)
-		return fmt.Errorf("failed to render JSON output: %w", err)
+// formatGPURequests formats GPU requests and limits as "2 / 2", or "—"
+// when nothing requests a GPU.
+func formatGPURequests(req, limit *resource.Quantity) string {
+	if req == nil || req.Value() <= 0 {
+		return "—"
 	}
-	fmt.Println(string(g))
-	return nil
+	return fmt.Sprintf("%d / %d", req.Value(), quantityValue(limit))
+}
+
+// formatCreationAge formats the time since t like kubectl's AGE column, or
+// "" when t is unknown.
+func formatCreationAge(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return glanceutil.FormatAge(t)
+}
+
+// nodeColumns says which optional columns the node tables show.
+type nodeColumns struct {
+	version, age, group, gpu, cloud bool
+}
+
+// nodeColumnsFor returns the optional node columns set by flags and the
+// config file, or every one of them for -o wide.
+func nodeColumnsFor(opts outputOptions) nodeColumns {
+	if opts.wide() {
+		return nodeColumns{version: true, age: true, group: true, gpu: true, cloud: true}
+	}
+	// VERSION is shown unless it is turned off explicitly, as it always was.
+	version := true
+	if viper.IsSet("show-node-version") {
+		version = viper.GetBool("show-node-version")
+	}
+	return nodeColumns{
+		version: version,
+		age:     viper.GetBool("show-node-age"),
+		group:   viper.GetBool("show-node-group"),
+		gpu:     viper.GetBool("show-gpu"),
+		cloud:   viper.GetBool("show-cloud-provider"),
+	}
+}
+
+// nodeProvider returns the node's cloud provider from its provider ID, such
+// as "AWS", or "".
+func nodeProvider(v *core.NodeStats) string {
+	if v.ProviderID == "" {
+		return ""
+	}
+	cp, _ := glanceutil.ParseProviderID(v.ProviderID)
+	return strings.ToUpper(cp)
 }
 
 // buildNodeRow creates a table row for a single node
@@ -268,40 +261,30 @@ func buildNodeRow(
 	v *core.NodeStats,
 	status string,
 	statusColor text.Colors,
-	showVersion, showAge, showGroup, showGPU, showCloud bool,
+	cols nodeColumns,
 ) pt.Row {
 	row := pt.Row{
 		name,
 		statusColor.Sprint(status),
 	}
-	if showVersion {
+	if cols.version {
 		row = append(row, v.NodeInfo.KubeletVersion)
 	}
-	if showAge {
-		age := ""
-		if !v.CreationTime.IsZero() {
-			age = glanceutil.FormatAge(v.CreationTime)
-		}
-		row = append(row, age)
+	if cols.age {
+		row = append(row, formatCreationAge(v.CreationTime))
 	}
-	if showGroup {
+	if cols.group {
 		row = append(row, v.NodeGroup)
 	}
 	row = append(row,
 		buildCPUUtilizationCell(v),
 		buildMemUtilizationCell(v),
 	)
-	if showGPU {
+	if cols.gpu {
 		row = append(row, formatGPUModel(v), buildGPUUtilizationCell(v))
 	}
-	if showCloud {
-		// Parse provider from ProviderID
-		provider := ""
-		if v.ProviderID != "" {
-			cp, _ := glanceutil.ParseProviderID(v.ProviderID)
-			provider = strings.ToUpper(cp)
-		}
-		row = append(row, provider, v.Region, v.InstanceType, v.CapacityType)
+	if cols.cloud {
+		row = append(row, nodeProvider(v), v.Region, v.InstanceType, v.CapacityType)
 	}
 	return row
 }
@@ -323,16 +306,8 @@ func renderPretty(nm *core.NodeMap, c *core.Totals) error {
 	sort.Strings(readyNodes)
 	sort.Strings(notReadyNodes)
 
-	// Decide which node columns to show. VERSION is shown by default to
-	// preserve legacy behavior unless the user explicitly disables it via
-	// config or flag.
-	showVersion := true
-	if viper.IsSet("show-node-version") {
-		showVersion = viper.GetBool("show-node-version")
-	}
-	showAge := viper.GetBool("show-node-age")
-	showGroup := viper.GetBool("show-node-group")
-	showGPU := viper.GetBool("show-gpu")
+	cols := nodeColumnsFor(outputOptions{format: outputFormatPretty})
+	showVersion, showAge, showGroup, showGPU, showCloud := cols.version, cols.age, cols.group, cols.gpu, cols.cloud
 
 	// Create main table
 	t := pt.NewWriter()
@@ -373,7 +348,6 @@ func renderPretty(nm *core.NodeMap, c *core.Totals) error {
 		col++
 	}
 
-	showCloud := viper.GetBool("show-cloud-provider")
 	colProvider, colRegion, colInstance, colCapacity := 0, 0, 0, 0
 	if showCloud {
 		colProvider = col
@@ -432,7 +406,7 @@ func renderPretty(nm *core.NodeMap, c *core.Totals) error {
 		headerRow = append(headerRow, "VERSION")
 	}
 	if showAge {
-		headerRow = append(headerRow, "AGE")
+		headerRow = append(headerRow, headerAge)
 	}
 	if showGroup {
 		headerRow = append(headerRow, "GROUP")
@@ -452,18 +426,7 @@ func renderPretty(nm *core.NodeMap, c *core.Totals) error {
 	// Add NotReady nodes first (if any) with red highlighting
 	for _, name := range notReadyNodes {
 		v := (*nm)[name]
-		row := buildNodeRow(
-			name,
-			v,
-			"⊘ "+v.Status,
-			text.Colors{text.FgRed, text.Bold},
-			showVersion,
-			showAge,
-			showGroup,
-			showGPU,
-			showCloud,
-		)
-		t.AppendRow(row)
+		t.AppendRow(buildNodeRow(name, v, "⊘ "+v.Status, text.Colors{text.FgRed, text.Bold}, cols))
 	}
 
 	// Add separator if we have both types
@@ -474,18 +437,7 @@ func renderPretty(nm *core.NodeMap, c *core.Totals) error {
 	// Add Ready nodes with green status
 	for _, name := range readyNodes {
 		v := (*nm)[name]
-		row := buildNodeRow(
-			name,
-			v,
-			"✓ "+v.Status,
-			text.Colors{text.FgGreen, text.Bold},
-			showVersion,
-			showAge,
-			showGroup,
-			showGPU,
-			showCloud,
-		)
-		t.AppendRow(row)
+		t.AppendRow(buildNodeRow(name, v, "✓ "+v.Status, text.Colors{text.FgGreen, text.Bold}, cols))
 	}
 
 	t.AppendSeparator()
@@ -1020,8 +972,23 @@ func printLegend() {
 	fmt.Println()
 }
 
+// nodeTableRows returns the rows of the txt node table, sorted by node name.
+func nodeTableRows(nm *core.NodeMap, cols nodeColumns) [][]string {
+	names := make([]string, 0, len(*nm))
+	for name := range *nm {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	rows := make([][]string, 0, len(names))
+	for _, name := range names {
+		rows = append(rows, buildTableRow(name, (*nm)[name], cols))
+	}
+	return rows
+}
+
 // buildTableRow creates a standard table row for a single node (text output)
-func buildTableRow(name string, v *core.NodeStats, showVersion, showAge, showGroup, showGPU, showCloud bool) pt.Row {
+func buildTableRow(name string, v *core.NodeStats, cols nodeColumns) []string {
 	// Calculate utilization percentages.
 	cpuPct := "--"
 	if v.AllocatableCPU != nil && v.UsageCPU != nil && v.AllocatableCPU.MilliValue() > 0 {
@@ -1041,18 +1008,14 @@ func buildTableRow(name string, v *core.NodeStats, showVersion, showAge, showGro
 		status = "Unknown"
 	}
 
-	row := pt.Row{name, status}
-	if showVersion {
+	row := []string{name, status}
+	if cols.version {
 		row = append(row, v.NodeInfo.KubeletVersion)
 	}
-	if showAge {
-		age := ""
-		if !v.CreationTime.IsZero() {
-			age = glanceutil.FormatAge(v.CreationTime)
-		}
-		row = append(row, age)
+	if cols.age {
+		row = append(row, formatCreationAge(v.CreationTime))
 	}
-	if showGroup {
+	if cols.group {
 		row = append(row, v.NodeGroup)
 	}
 
@@ -1067,7 +1030,7 @@ func buildTableRow(name string, v *core.NodeStats, showVersion, showAge, showGro
 		memPct,
 	)
 
-	if showGPU {
+	if cols.gpu {
 		gpu := formatAcceleratorRatios(v.Accelerators, ", ")
 		if gpu == "" {
 			gpu = "0 / 0"
@@ -1075,14 +1038,8 @@ func buildTableRow(name string, v *core.NodeStats, showVersion, showAge, showGro
 		row = append(row, formatGPUModel(v), gpu)
 	}
 
-	if showCloud {
-		// Parse provider from ProviderID.
-		provider := ""
-		if v.ProviderID != "" {
-			cp, _ := glanceutil.ParseProviderID(v.ProviderID)
-			provider = strings.ToUpper(cp)
-		}
-		row = append(row, provider, v.Region, v.InstanceType, v.CapacityType)
+	if cols.cloud {
+		row = append(row, nodeProvider(v), v.Region, v.InstanceType, v.CapacityType)
 	}
 
 	return row
@@ -1103,7 +1060,7 @@ func nodeCount(n int) string {
 }
 
 // buildTableFooter creates the footer row for the text table
-func buildTableFooter(c *core.Totals, numNodes int, showVersion, showAge, showGroup, showGPU, showCloud bool) pt.Row {
+func buildTableFooter(c *core.Totals, numNodes int, cols nodeColumns) []string {
 	totalCPUPct := "--"
 	if c.TotalAllocatableCPU != nil && c.TotalUsageCPU != nil && c.TotalAllocatableCPU.MilliValue() > 0 {
 		pct := float64(c.TotalUsageCPU.MilliValue()) / float64(c.TotalAllocatableCPU.MilliValue()) * 100
@@ -1116,17 +1073,17 @@ func buildTableFooter(c *core.Totals, numNodes int, showVersion, showAge, showGr
 		totalMemPct = fmt.Sprintf("%.1f%%", pct)
 	}
 
-	footerRow := pt.Row{
+	footerRow := []string{
 		"TOTALS",
 		nodeCount(numNodes),
 	}
-	if showVersion {
+	if cols.version {
 		footerRow = append(footerRow, "")
 	}
-	if showAge {
+	if cols.age {
 		footerRow = append(footerRow, "")
 	}
-	if showGroup {
+	if cols.group {
 		footerRow = append(footerRow, "")
 	}
 	footerRow = append(footerRow,
@@ -1139,27 +1096,22 @@ func buildTableFooter(c *core.Totals, numNodes int, showVersion, showAge, showGr
 		formatUsage(c.TotalUsageMemory, formatMemoryQuantity),
 		totalMemPct,
 	)
-	if showGPU {
+	if cols.gpu {
 		gpuTotal := formatAcceleratorRatios(c.Accelerators, ", ")
 		if gpuTotal == "" {
 			gpuTotal = "0 / 0"
 		}
 		footerRow = append(footerRow, "", gpuTotal)
 	}
-	if showCloud {
+	if cols.cloud {
 		footerRow = append(footerRow, "", "", "", "")
 	}
 	return footerRow
 }
 
-func table(nm *core.NodeMap, c *core.Totals) {
-	// Sort nodes by name for consistent output.
-	nodeNames := make([]string, 0, len(*nm))
-	for name := range *nm {
-		nodeNames = append(nodeNames, name)
-	}
-	sort.Strings(nodeNames)
-
+// table prints the txt and wide node view: a title, the node table with a
+// totals row, and the cluster capacity.
+func table(nm *core.NodeMap, c *core.Totals, cols nodeColumns) {
 	// Print header with cluster info.
 	fmt.Println()
 	fmt.Println(strings.Repeat("=", 120))
@@ -1185,16 +1137,7 @@ func table(nm *core.NodeMap, c *core.Totals) {
 	fmt.Println(strings.Repeat("=", 120))
 	fmt.Println()
 
-	// Decide which node columns to show. VERSION is shown by default to
-	// preserve legacy behavior unless the user explicitly disables it via
-	// config or flag.
-	showVersion := true
-	if viper.IsSet("show-node-version") {
-		showVersion = viper.GetBool("show-node-version")
-	}
-	showAge := viper.GetBool("show-node-age")
-	showGroup := viper.GetBool("show-node-group")
-	showGPU := viper.GetBool("show-gpu")
+	showVersion, showAge, showGroup, showGPU, showCloud := cols.version, cols.age, cols.group, cols.gpu, cols.cloud
 
 	// Create main node table with borders.
 	t := pt.NewWriter()
@@ -1249,7 +1192,6 @@ func table(nm *core.NodeMap, c *core.Totals) {
 		col++
 	}
 
-	showCloud := viper.GetBool("show-cloud-provider")
 	colProvider, colRegion, colInstance, colCapacity := 0, 0, 0, 0
 	if showCloud {
 		colProvider = col
@@ -1309,7 +1251,7 @@ func table(nm *core.NodeMap, c *core.Totals) {
 		headerRow = append(headerRow, "VERSION")
 	}
 	if showAge {
-		headerRow = append(headerRow, "AGE")
+		headerRow = append(headerRow, headerAge)
 	}
 	if showGroup {
 		headerRow = append(headerRow, "GROUP")
@@ -1327,17 +1269,12 @@ func table(nm *core.NodeMap, c *core.Totals) {
 	t.AppendHeader(headerRow)
 
 	// Add node rows.
-	for _, name := range nodeNames {
-		v := (*nm)[name]
-		row := buildTableRow(name, v, showVersion, showAge, showGroup, showGPU, showCloud)
-		t.AppendRow(row)
+	for _, row := range nodeTableRows(nm, cols) {
+		t.AppendRow(tableRow(row))
 	}
 
-	// Add totals footer.
-	footerRow := buildTableFooter(c, len(*nm), showVersion, showAge, showGroup, showGPU, showCloud)
-
 	t.AppendSeparator()
-	t.AppendFooter(footerRow)
+	t.AppendFooter(tableRow(buildTableFooter(c, len(*nm), cols)))
 
 	t.Render()
 

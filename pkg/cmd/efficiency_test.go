@@ -56,7 +56,7 @@ func TestRenderEfficiencyReport(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	if err := renderEfficiencyReport(&buf, &report, "txt"); err != nil {
+	if err := renderEfficiencyReport(&buf, &report, outputOptions{format: outputFormatTxt}); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
@@ -69,7 +69,7 @@ func TestRenderEfficiencyReport(t *testing.T) {
 	}
 
 	buf.Reset()
-	if err := renderEfficiencyReport(&buf, &report, outputFormatJSON); err != nil {
+	if err := renderEfficiencyReport(&buf, &report, outputOptions{format: outputFormatJSON}); err != nil {
 		t.Fatal(err)
 	}
 	var decoded core.EfficiencyReport
