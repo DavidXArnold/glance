@@ -24,27 +24,24 @@ import (
 const (
 	checkboxChecked   = "[✓]"
 	checkboxUnchecked = "[ ]"
-	defaultNamespace  = "default"
+
+	// Labels of the settings rows that ←/→ adjust.
+	settingNodeLimit = "Node Limit (←/→ adjust)"
+	settingPodLimit  = "Pod Limit (←/→ adjust)"
 )
 
-// updateModalDisplay updates only the modal without fetching data from Kubernetes.
-// This is much faster than updateDisplay and should be used when the modal is open.
-func updateModalDisplay(state *TUIState) {
+// settingsOverlay builds the settings panel, with the discard confirmation
+// over it when that is showing, for the terminal size in state. It returns
+// nil when the panel is closed.
+func settingsOverlay(state *TUIState) []ui.Drawable {
 	if !state.showSettingsModal {
-		return
+		return nil
 	}
-
-	termWidth, termHeight := ui.TerminalDimensions()
-
-	// Recreate modal with updated state
-	state.settingsModal = createSettingsModal(state, termWidth, termHeight)
-	ui.Render(state.settingsModal)
-
-	// Render confirmation dialog if needed
+	overlay := []ui.Drawable{createSettingsModal(state, state.termWidth, state.termHeight)}
 	if state.showConfirmDiscard {
-		confirmDialog := createConfirmDialog(termWidth, termHeight)
-		ui.Render(confirmDialog)
+		overlay = append(overlay, createConfirmDialog(state.termWidth, state.termHeight))
 	}
+	return overlay
 }
 
 // initPendingState copies current settings to pending state when modal opens.
@@ -186,8 +183,8 @@ func buildSettingsRows(state *TUIState) [][]string {
 		{"", "Sort by Memory", sortModeRadio(state.pendingSortMode, SortByMemory)},
 		{},
 		{"[Limits](fg:cyan,mod:bold)", "", ""},
-		{"", "Node Limit (←/→ adjust)", fmt.Sprintf("%d", state.pendingNodeLimit)},
-		{"", "Pod Limit (←/→ adjust)", fmt.Sprintf("%d", state.pendingPodLimit)},
+		{"", settingNodeLimit, fmt.Sprintf("%d", state.pendingNodeLimit)},
+		{"", settingPodLimit, fmt.Sprintf("%d", state.pendingPodLimit)},
 		{},
 		{"[Filters](fg:cyan,mod:bold)", "", ""},
 		{"", "Node Group Filter", filterValue(state.pendingFilterNodeGroup)},
@@ -313,7 +310,7 @@ func createConfirmDialog(termWidth, termHeight int) *widgets.Paragraph {
 
 // handleModalEvent processes keyboard events when settings modal is open.
 func handleModalEvent(e ui.Event, state *TUIState) {
-	_, termHeight := ui.TerminalDimensions()
+	termHeight := state.termHeight
 	allRows := buildSettingsRows(state)
 	totalRows := len(allRows)
 	visibleRows := settingsVisibleRows(termHeight, totalRows-1)
@@ -435,7 +432,7 @@ func adjustModalLimit(state *TUIState, row []string, delta int) {
 	}
 
 	switch row[1] {
-	case "Node Limit":
+	case settingNodeLimit:
 		state.pendingNodeLimit += delta
 		if state.pendingNodeLimit < 10 {
 			state.pendingNodeLimit = 10
@@ -444,7 +441,7 @@ func adjustModalLimit(state *TUIState, row []string, delta int) {
 			state.pendingNodeLimit = 1000
 		}
 		state.modalDirty = true
-	case "Pod Limit":
+	case settingPodLimit:
 		state.pendingPodLimit += delta
 		if state.pendingPodLimit < 10 {
 			state.pendingPodLimit = 10

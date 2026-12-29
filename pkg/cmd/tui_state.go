@@ -16,7 +16,6 @@ package cmd
 import (
 	"time"
 
-	"github.com/gizak/termui/v3/widgets"
 	"gitlab.com/davidxarnold/glance/pkg/cloud"
 )
 
@@ -69,9 +68,6 @@ type TUIState struct {
 	selectedNamespaceIndex int // For up/down navigation in namespace view
 	refreshInterval        time.Duration
 	lastUpdate             time.Time
-	table                  *widgets.Table
-	statusBar              *widgets.Paragraph
-	menuBar                *widgets.Paragraph
 	showBars               bool
 	showPercentages        bool
 	compactMode            bool
@@ -99,9 +95,11 @@ type TUIState struct {
 	contextName   string
 	cloudProvider string
 	cloudCluster  string
+	// termWidth and termHeight are the terminal size the screen was last
+	// drawn at; the settings panel scrolls by them.
+	termWidth, termHeight int
 	// Settings modal state
 	showSettingsModal  bool
-	settingsModal      *widgets.Table
 	modalSelectedRow   int
 	modalScrollOffset  int
 	modalDirty         bool
@@ -122,6 +120,18 @@ type TUIState struct {
 	pendingNodeLimit        int
 	pendingPodLimit         int
 }
+
+// tuiAction tells the event loop what to draw after a key press or resize.
+type tuiAction int
+
+const (
+	// actionRefresh refetches the current view and redraws the whole screen.
+	actionRefresh tuiAction = iota
+	// actionRedrawSettings redraws only the settings panel, without fetching.
+	actionRedrawSettings
+	// actionQuit exits the TUI.
+	actionQuit
+)
 
 func getSortModeString(mode SortMode) string {
 	switch mode {

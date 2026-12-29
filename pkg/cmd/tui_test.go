@@ -15,13 +15,21 @@ package cmd
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	ui "github.com/gizak/termui/v3"
+	"github.com/spf13/viper"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func TestNewTUICmdNotNil(t *testing.T) {
@@ -432,34 +440,6 @@ func TestSettingsModal(t *testing.T) {
 	}
 }
 
-func TestTUIStateToggles(t *testing.T) {
-	state := &TUIState{
-		showBars:        true,
-		showPercentages: true,
-		compactMode:     false,
-	}
-
-	if !state.showBars {
-		t.Errorf("showBars should be true initially")
-	}
-
-	// Test that toggles would work
-	state.showBars = !state.showBars
-	if state.showBars {
-		t.Errorf("showBars should be false after toggle")
-	}
-
-	state.showPercentages = !state.showPercentages
-	if state.showPercentages {
-		t.Errorf("showPercentages should be false after toggle")
-	}
-
-	state.compactMode = !state.compactMode
-	if !state.compactMode {
-		t.Errorf("compactMode should be true after toggle")
-	}
-}
-
 func contains(s, substr string) bool {
 	for i := 0; i <= len(s)-len(substr); i++ {
 		if s[i:i+len(substr)] == substr {
@@ -544,5 +524,79 @@ func TestCheckboxSurvivesStyleParsing(t *testing.T) {
 		if !strings.Contains(got.String(), "]") {
 			t.Errorf("%q renders as %q, missing the closing bracket", value, got.String())
 		}
+	}
+}
+
+func TestParseSortMode(t *testing.T) {
+	for in, want := range map[string]SortMode{
+		"status": SortByStatus, "name": SortByName, "cpu": SortByCPU, "memory": SortByMemory, "mem": SortByMemory,
+		"": SortByStatus, "bogus": SortByStatus,
+	} {
+		if got := parseSortMode(in); got != want {
+			t.Errorf("parseSortMode(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+// TestNewTUIState checks the state the TUI starts with: options, saved
+// settings, the node count, the cloud provider, and the kubeconfig context.
+func TestNewTUIState(t *testing.T) {
+	ctx := context.Background()
+	isolateConfig(t)
+	viper.Set("show-gpu", true)
+	viper.Set("show-node-age", true)
+	viper.Set("filter-node-group", "general")
+
+	aws := tuiTestNode("ip-10-0-0-1", true, nil)
+	aws.Spec.ProviderID = "aws:///us-east-1a/i-0abc"
+	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
+	if err := os.WriteFile(kubeconfig, []byte(`apiVersion: v1
+kind: Config
+clusters:
+- name: test-cluster
+  cluster:
+    server: https://127.0.0.1:1
+contexts:
+- name: test-context
+  context:
+    cluster: test-cluster
+current-context: test-context
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gc, err := NewGlanceConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	*gc.configFlags.KubeConfig = kubeconfig
+
+	opts := tuiOptions{refreshInterval: 5 * time.Second, nodeLimit: 7, podLimit: 70, maxConcurrent: 3,
+		sortMode: SortByCPU, namespace: "web"}
+	state := newTUIState(ctx, apiLister{client: fake.NewClientset(aws)}, nil, gc, opts)
+	if state.mode != ViewNodes || state.selectedNamespace != "web" || state.sortMode != SortByCPU ||
+		state.nodeLimit != 7 || state.podLimit != 70 || state.maxConcurrent != 3 || state.refreshInterval != 5*time.Second {
+		t.Errorf("options not applied: %+v", state)
+	}
+	if !state.showBars || !state.showPercentages || !state.showGPU || !state.showNodeAge || state.filterNodeGroup != "general" {
+		t.Errorf("display settings not applied: %+v", state)
+	}
+	if state.totalNodes != 1 || state.cloudProvider != "AWS" || state.showCloudInfo {
+		t.Errorf("nodes %d, provider %q, cloud columns %v", state.totalNodes, state.cloudProvider, state.showCloudInfo)
+	}
+	if state.contextName != "test-context" || state.cloudCluster != "test-cluster" {
+		t.Errorf("context %q, cluster %q", state.contextName, state.cloudCluster)
+	}
+
+	// Cloud columns stay on when asked for, even without a cloud provider; a
+	// failed node list leaves the count at zero.
+	viper.Set("show-cloud-provider", true)
+	failing := fake.NewClientset()
+	failing.PrependReactor("list", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("forbidden")
+	})
+	state = newTUIState(ctx, apiLister{client: failing}, nil, nil, opts)
+	if !state.showCloudInfo || state.totalNodes != 0 || state.cloudProvider != "" || state.contextName != "" {
+		t.Errorf("cloud columns %v, nodes %d, provider %q, context %q",
+			state.showCloudInfo, state.totalNodes, state.cloudProvider, state.contextName)
 	}
 }

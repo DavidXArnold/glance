@@ -21,7 +21,6 @@ import (
 	"time"
 
 	ui "github.com/gizak/termui/v3"
-	"github.com/gizak/termui/v3/widgets"
 	log "github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -99,7 +98,7 @@ Controls will be displayed at the bottom of the screen.`,
 		SilenceUsage:  true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.CalledAs() == liveAlias {
-				fmt.Fprintln(cmd.ErrOrStderr(), liveRenamedNotice)
+				cmd.PrintErrln(liveRenamedNotice)
 			}
 
 			// Resolve REST config here to ensure flags are respected
@@ -114,19 +113,6 @@ Controls will be displayed at the bottom of the screen.`,
 				return fmt.Errorf("failed to create kubernetes client: %w", err)
 			}
 
-			// Parse sort mode
-			sortMode := SortByStatus
-			switch sortBy {
-			case sortByName:
-				sortMode = SortByName
-			case sortByCPU:
-				sortMode = SortByCPU
-			case sortByMemory, "mem":
-				sortMode = SortByMemory
-			case sortByStatus:
-				sortMode = SortByStatus
-			}
-
 			// Determine initial namespace from flags or context
 			namespace, _, err := gc.configFlags.ToRawKubeConfigLoader().Namespace()
 			if err != nil {
@@ -137,8 +123,15 @@ Controls will be displayed at the bottom of the screen.`,
 			// press ←→ in the TUI to cycle namespaces, or "n" for the
 			// namespaces view.
 
-			return runTUI(cmd.Context(), k8sClient, gc, time.Duration(refreshInterval)*time.Second,
-				nodeLimit, podLimit, maxConcurrent, sortMode, namespace, watchCache)
+			return runTUI(cmd.Context(), k8sClient, gc, tuiOptions{
+				refreshInterval: time.Duration(refreshInterval) * time.Second,
+				nodeLimit:       nodeLimit,
+				podLimit:        podLimit,
+				maxConcurrent:   maxConcurrent,
+				sortMode:        parseSortMode(sortBy),
+				namespace:       namespace,
+				watchCache:      watchCache,
+			})
 		},
 	}
 
@@ -158,16 +151,36 @@ Controls will be displayed at the bottom of the screen.`,
 	return cmd
 }
 
-func runTUI(
-	ctx context.Context,
-	k8sClient kubernetes.Interface,
-	gc *GlanceConfig,
-	refreshInterval time.Duration,
-	nodeLimit, podLimit, maxConcurrent int,
-	sortMode SortMode,
-	initialNamespace string,
-	useWatchCache bool,
-) error {
+// tuiOptions holds the TUI's command-line settings.
+type tuiOptions struct {
+	refreshInterval time.Duration
+	nodeLimit       int
+	podLimit        int
+	maxConcurrent   int
+	sortMode        SortMode
+	// namespace is the namespace the Pods and Deployments views start in
+	// ("" for all namespaces).
+	namespace  string
+	watchCache bool
+}
+
+// parseSortMode maps --sort-by onto a sort mode. Unknown values sort by
+// status, the default.
+func parseSortMode(sortBy string) SortMode {
+	switch sortBy {
+	case sortByName:
+		return SortByName
+	case sortByCPU:
+		return SortByCPU
+	case sortByMemory, "mem":
+		return SortByMemory
+	default:
+		return SortByStatus
+	}
+}
+
+// runTUI runs the TUI until the user quits or ctx is canceled.
+func runTUI(ctx context.Context, k8sClient kubernetes.Interface, gc *GlanceConfig, opts tuiOptions) error {
 	// Ensure configuration is initialized so that the TUI honors
 	// settings from ~/.glance/config (e.g., show-node-version, show-node-age,
 	// show-node-group) even if cobra.OnInitialize did not run for some
@@ -187,7 +200,7 @@ func runTUI(
 	// Sync the cache before the TUI takes over the terminal, so progress and
 	// fallback messages are readable.
 	var lister clusterLister = apiLister{client: k8sClient}
-	if useWatchCache {
+	if opts.watchCache {
 		wc, cacheErr := startWatchCache(ctx, gc)
 		if cacheErr != nil {
 			fmt.Fprintf(os.Stderr, "Warning: %v; listing on every refresh instead\n", cacheErr)
@@ -209,34 +222,71 @@ func runTUI(
 	}
 	defer ui.Close()
 
+	state := newTUIState(ctx, lister, newMetricsCache(metricsClient, defaultMetricsMinInterval), gc, opts)
+
+	// Initial render
+	if err := redraw(ctx, k8sClient, state); err != nil {
+		return err
+	}
+
+	// Set up event handling
+	uiEvents := ui.PollEvents()
+	ticker := time.NewTicker(opts.refreshInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+
+		case e := <-uiEvents:
+			switch handleUIEvent(ctx, e, state) {
+			case actionQuit:
+				return nil
+			case actionRedrawSettings:
+				drawSettings(state)
+			case actionRefresh:
+				if err := redraw(ctx, k8sClient, state); err != nil {
+					log.Errorf("Failed to update display: %v", err)
+				}
+			}
+
+		case <-ticker.C:
+			state.lastUpdate = time.Now()
+			if err := redraw(ctx, k8sClient, state); err != nil {
+				log.Errorf("Failed to update display: %v", err)
+			}
+		}
+	}
+}
+
+// newTUIState builds the TUI's starting state from its options and the saved
+// settings. It lists the nodes once, to warn about large clusters and to tell
+// whether they run on a cloud provider glance can describe.
+func newTUIState(
+	ctx context.Context, lister clusterLister, metrics *metricsCache, gc *GlanceConfig, opts tuiOptions,
+) *TUIState {
 	state := &TUIState{
-		lister:                 lister,
-		metrics:                newMetricsCache(metricsClient, defaultMetricsMinInterval),
-		mode:                   ViewNodes,
-		selectedNamespace:      initialNamespace,
-		selectedNamespaceIndex: 0,
-		refreshInterval:        refreshInterval,
-		lastUpdate:             time.Now(),
-		showBars:               true,
-		showPercentages:        true,
-		compactMode:            false,
-		nodeLimit:              nodeLimit,
-		podLimit:               podLimit,
-		maxConcurrent:          maxConcurrent,
-		sortMode:               sortMode,
-		cloudCache:             cloud.NewCache(viper.GetDuration("cloud-cache-ttl"), viper.GetBool("cloud-cache-disk")),
-		showGPU:                viper.GetBool("show-gpu"),
-		showCloudInfo:          viper.GetBool("show-cloud-provider"),
-		showNodeVersion:        viper.GetBool("show-node-version"),
-		showNodeAge:            viper.GetBool("show-node-age"),
-		showNodeGroup:          viper.GetBool("show-node-group"),
-		filterNodeGroup:        viper.GetString("filter-node-group"),
-		filterCapacityType:     viper.GetString("filter-capacity-type"),
-		showSettingsModal:      false,
-		modalSelectedRow:       0,
-		modalScrollOffset:      0,
-		modalDirty:             false,
-		showConfirmDiscard:     false,
+		lister:             lister,
+		metrics:            metrics,
+		mode:               ViewNodes,
+		selectedNamespace:  opts.namespace,
+		refreshInterval:    opts.refreshInterval,
+		lastUpdate:         time.Now(),
+		showBars:           true,
+		showPercentages:    true,
+		nodeLimit:          opts.nodeLimit,
+		podLimit:           opts.podLimit,
+		maxConcurrent:      opts.maxConcurrent,
+		sortMode:           opts.sortMode,
+		cloudCache:         cloud.NewCache(viper.GetDuration("cloud-cache-ttl"), viper.GetBool("cloud-cache-disk")),
+		showGPU:            viper.GetBool("show-gpu"),
+		showCloudInfo:      viper.GetBool("show-cloud-provider"),
+		showNodeVersion:    viper.GetBool("show-node-version"),
+		showNodeAge:        viper.GetBool("show-node-age"),
+		showNodeGroup:      viper.GetBool("show-node-group"),
+		filterNodeGroup:    viper.GetString("filter-node-group"),
+		filterCapacityType: viper.GetString("filter-capacity-type"),
 	}
 
 	// Check cluster size and warn for large clusters
@@ -248,7 +298,7 @@ func runTUI(
 		if state.totalNodes > largeClusterThreshold {
 			log.Warnf("Large cluster detected (%d nodes). Showing at most %d nodes (--node-limit); "+
 				"raise it with --node-limit or in the settings panel ([?]).",
-				state.totalNodes, nodeLimit)
+				state.totalNodes, opts.nodeLimit)
 		}
 		// Check if any node has a cloud provider ID
 		for i := range nodes {
@@ -270,45 +320,7 @@ func runTUI(
 	if !viper.IsSet("show-cloud-provider") && !hasCloudProvider {
 		state.showCloudInfo = false
 	}
-
-	// Initialize UI components
-	state.table = widgets.NewTable()
-	state.statusBar = widgets.NewParagraph()
-	state.menuBar = widgets.NewParagraph()
-
-	state.menuBar.Border = false
-	state.menuBar.Text = " Views: [o]Nodes [n]Namespaces [p]Pods [d]Deployments [G]GPUs | " +
-		"Toggle: [e]Efficiency [b]Bars [%]Percent [r]Raw [u]GPU [w]Cloud [v]Version [a]Age [g]Group\n" +
-		" Sort: [1]Status [2]Name [3]CPU [4]Memory | [?]Settings [q]Quit"
-	state.menuBar.TextStyle = ui.NewStyle(ui.ColorYellow)
-
-	// Initial render
-	if err := updateDisplay(ctx, k8sClient, state); err != nil {
-		return err
-	}
-
-	// Set up event handling
-	uiEvents := ui.PollEvents()
-	ticker := time.NewTicker(refreshInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-
-		case e := <-uiEvents:
-			if handleUIEvent(ctx, e, k8sClient, state) {
-				return nil
-			}
-
-		case <-ticker.C:
-			state.lastUpdate = time.Now()
-			if err := updateDisplay(ctx, k8sClient, state); err != nil {
-				log.Errorf("Failed to update display: %v", err)
-			}
-		}
-	}
+	return state
 }
 
 // watchCacheSyncTimeout bounds the initial cache sync. Listing every pod in a

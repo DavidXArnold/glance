@@ -17,12 +17,9 @@ import (
 	"context"
 
 	ui "github.com/gizak/termui/v3"
-	log "github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
-	"k8s.io/client-go/kubernetes"
 )
 
-// handleUIEvent processes UI events and returns true if the app should exit.
 // viewModeKeys maps keys to the views they switch to (except "n", which also
 // resets the namespace selection).
 var viewModeKeys = map[string]ViewMode{
@@ -32,98 +29,86 @@ var viewModeKeys = map[string]ViewMode{
 	"G": ViewGPUs,
 }
 
-func handleUIEvent(ctx context.Context, e ui.Event, k8sClient kubernetes.Interface, state *TUIState) bool {
-	// Handle confirmation dialog first if active
-	if state.showConfirmDiscard {
-		handleConfirmEvent(e, state)
-		// Only re-render modal and confirmation, don't fetch data
-		updateModalDisplay(state)
-		return false
+// toggleKeys maps keys to the display setting each turns on or off, and the
+// config key the setting is saved under.
+var toggleKeys = map[string]struct {
+	setting func(*TUIState) *bool
+	config  string
+}{
+	"b": {func(s *TUIState) *bool { return &s.showBars }, "show-bars"},
+	"%": {func(s *TUIState) *bool { return &s.showPercentages }, "show-percentages"},
+	"c": {func(s *TUIState) *bool { return &s.compactMode }, "compact-mode"},
+	"r": {func(s *TUIState) *bool { return &s.showRawResources }, "show-raw-resources"},
+	"u": {func(s *TUIState) *bool { return &s.showGPU }, "show-gpu"},
+	"w": {func(s *TUIState) *bool { return &s.showCloudInfo }, "show-cloud-provider"},
+	"v": {func(s *TUIState) *bool { return &s.showNodeVersion }, "show-node-version"},
+	"a": {func(s *TUIState) *bool { return &s.showNodeAge }, "show-node-age"},
+	"g": {func(s *TUIState) *bool { return &s.showNodeGroup }, "show-node-group"},
+}
+
+// sortKeys maps the number keys to sort modes.
+var sortKeys = map[string]SortMode{
+	"1": SortByStatus,
+	"2": SortByName,
+	"3": SortByCPU,
+	"4": SortByMemory,
+}
+
+// handleUIEvent applies a key press or resize to the state and says what to
+// draw next. It draws nothing itself.
+func handleUIEvent(ctx context.Context, e ui.Event, state *TUIState) tuiAction {
+	// A resize redraws everything at the new size, settings panel included.
+	if e.ID == "<Resize>" {
+		return actionRefresh
 	}
 
-	// Handle settings modal if active
+	// The confirmation dialog, then the settings panel, take keys first.
+	if state.showConfirmDiscard {
+		handleConfirmEvent(e, state)
+		return settingsAction(state)
+	}
 	if state.showSettingsModal {
 		handleModalEvent(e, state)
-		// Only re-render modal, don't fetch data from Kubernetes
-		updateModalDisplay(state)
-		return false
+		return settingsAction(state)
+	}
+
+	// Display toggles and sort keys are saved to the config file.
+	if toggle, ok := toggleKeys[e.ID]; ok {
+		setting := toggle.setting(state)
+		*setting = !*setting
+		viper.Set(toggle.config, *setting)
+		writeConfigSafe()
+		return actionRefresh
+	}
+	if mode, ok := sortKeys[e.ID]; ok {
+		state.sortMode = mode
+		viper.Set("sort-by", getSortModeString(mode))
+		writeConfigSafe()
+		return actionRefresh
 	}
 
 	// Main UI event handling
 	switch e.ID {
 	case "q", "<C-c>":
-		return true
+		return actionQuit
 	case "?", "h":
 		// Open settings modal
 		initPendingState(state)
 		state.showSettingsModal = true
 		state.modalSelectedRow = 3 // First selectable row (Progress Bars)
 		state.modalScrollOffset = 0
-		// Render modal immediately without fetching data
-		updateModalDisplay(state)
-		return false
+		// Draw just the panel, without fetching data
+		return actionRedrawSettings
 	case "n":
 		state.mode = ViewNamespaces
 		state.selectedNamespace = ""
 		state.selectedNamespaceIndex = 0
 	case "p", "o", "d", "G":
 		state.mode = viewModeKeys[e.ID]
-	case "b":
-		state.showBars = !state.showBars
-		viper.Set("show-bars", state.showBars)
-		writeConfigSafe()
-	case "%":
-		state.showPercentages = !state.showPercentages
-		viper.Set("show-percentages", state.showPercentages)
-		writeConfigSafe()
-	case "c":
-		state.compactMode = !state.compactMode
-		viper.Set("compact-mode", state.compactMode)
-		writeConfigSafe()
-	case "r":
-		state.showRawResources = !state.showRawResources
-		viper.Set("show-raw-resources", state.showRawResources)
-		writeConfigSafe()
-	case "u":
-		state.showGPU = !state.showGPU
-		viper.Set("show-gpu", state.showGPU)
-		writeConfigSafe()
 	case "e":
 		if supportsEfficiency(state.mode) {
 			state.showEfficiency = !state.showEfficiency
 		}
-	case "w":
-		state.showCloudInfo = !state.showCloudInfo
-		viper.Set("show-cloud-provider", state.showCloudInfo)
-		writeConfigSafe()
-	case "v":
-		state.showNodeVersion = !state.showNodeVersion
-		viper.Set("show-node-version", state.showNodeVersion)
-		writeConfigSafe()
-	case "a":
-		state.showNodeAge = !state.showNodeAge
-		viper.Set("show-node-age", state.showNodeAge)
-		writeConfigSafe()
-	case "g":
-		state.showNodeGroup = !state.showNodeGroup
-		viper.Set("show-node-group", state.showNodeGroup)
-		writeConfigSafe()
-	case "1":
-		state.sortMode = SortByStatus
-		viper.Set("sort-by", "status")
-		writeConfigSafe()
-	case "2":
-		state.sortMode = SortByName
-		viper.Set("sort-by", sortByName)
-		writeConfigSafe()
-	case "3":
-		state.sortMode = SortByCPU
-		viper.Set("sort-by", sortByCPU)
-		writeConfigSafe()
-	case "4":
-		state.sortMode = SortByMemory
-		viper.Set("sort-by", sortByMemory)
-		writeConfigSafe()
 	case "<Up>":
 		handleUpArrow(state)
 	case "<Down>":
@@ -134,18 +119,18 @@ func handleUIEvent(ctx context.Context, e ui.Event, k8sClient kubernetes.Interfa
 		handleLeftArrow(ctx, state)
 	case "<Right>":
 		handleRightArrow(ctx, state)
-	case "<Resize>":
-		// Handle terminal resize - update modal if open
-		if state.showSettingsModal {
-			updateModalDisplay(state)
-			return false
-		}
 	}
+	return actionRefresh
+}
 
-	if err := updateDisplay(ctx, k8sClient, state); err != nil {
-		log.Errorf("Failed to update display: %v", err)
+// settingsAction redraws just the settings panel while it stays open, and
+// the whole screen once it closes, so that the panel goes away and saved
+// settings show at once.
+func settingsAction(state *TUIState) tuiAction {
+	if state.showSettingsModal {
+		return actionRedrawSettings
 	}
-	return false
+	return actionRefresh
 }
 
 // handleUpArrow handles up arrow key navigation in namespace view.

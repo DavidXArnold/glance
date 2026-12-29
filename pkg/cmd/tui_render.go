@@ -26,14 +26,21 @@ import (
 
 const (
 	// Progress bar thresholds
-	thresholdLow      = 50.0
-	thresholdMedium   = 75.0
-	thresholdHigh     = 90.0
-	thresholdCritical = 100.0
+	thresholdLow    = 50.0
+	thresholdMedium = 75.0
+	thresholdHigh   = 90.0
 )
 
-func updateDisplay(ctx context.Context, k8sClient kubernetes.Interface, state *TUIState) error {
-	termWidth, termHeight := ui.TerminalDimensions()
+// menuText is the key reference under the table.
+const menuText = " Views: [o]Nodes [n]Namespaces [p]Pods [d]Deployments [G]GPUs | " +
+	"Toggle: [e]Efficiency [b]Bars [%]Percent [r]Raw [u]GPU [w]Cloud [v]Version [a]Age [g]Group\n" +
+	" Sort: [1]Status [2]Name [3]CPU [4]Memory | [?]Settings [q]Quit"
+
+// redraw fetches the current view and draws the whole screen. It and
+// drawSettings are the only functions that draw; the rest of the TUI changes
+// state and builds widgets, which tests can check without a terminal.
+func redraw(ctx context.Context, k8sClient kubernetes.Interface, state *TUIState) error {
+	state.termWidth, state.termHeight = ui.TerminalDimensions()
 
 	header, data, metrics, err := fetchViewData(ctx, k8sClient, state)
 	// Forget memoized resources of pods that are gone.
@@ -41,6 +48,24 @@ func updateDisplay(ctx context.Context, k8sClient kubernetes.Interface, state *T
 	if err != nil {
 		return err
 	}
+	ui.Render(buildFrame(state, header, data, metrics)...)
+	return nil
+}
+
+// drawSettings draws only the settings panel over the screen, without
+// fetching, so that the panel responds at once.
+func drawSettings(state *TUIState) {
+	state.termWidth, state.termHeight = ui.TerminalDimensions()
+	ui.Render(settingsOverlay(state)...)
+}
+
+// buildFrame lays out the screen for a view's header, rows and per-row
+// metrics at the size in state, in drawing order: the summary bar (unless
+// compact), the table, the key menu, the status bar, and the settings panel
+// when it is open. Each frame gets new widgets, so no row color or setting
+// carries over from the previous one.
+func buildFrame(state *TUIState, header []string, data [][]string, metrics []ResourceMetrics) []ui.Drawable {
+	termWidth, termHeight := state.termWidth, state.termHeight
 
 	// Add progress bars to data if enabled
 	if state.showBars && len(metrics) > 0 {
@@ -78,48 +103,59 @@ func updateDisplay(ctx context.Context, k8sClient kubernetes.Interface, state *T
 		summaryHeight = 0
 	}
 
-	// Update table
-	state.table.Rows = append([][]string{header}, data...)
-	state.table.ColumnWidths = nil // equal widths
-	if state.efficiencyActive() {
-		state.table.ColumnWidths = efficiencyColumnWidths(termWidth-2, len(header))
+	var frame []ui.Drawable
+	// Summary bar at the top (if not compact)
+	if !state.compactMode {
+		frame = append(frame, summaryBar(summaryStats, termWidth, state))
 	}
-	state.table.TextStyle = ui.NewStyle(ui.ColorWhite)
-	state.table.RowSeparator = false
-	state.table.BorderStyle = ui.NewStyle(ui.ColorCyan)
-	state.table.SetRect(0, summaryHeight, termWidth, tableHeight+summaryHeight)
-	state.table.RowStyles[0] = ui.NewStyle(ui.ColorWhite, ui.ColorBlack, ui.ModifierBold)
 
-	// Apply row coloring based on utilization (skip for deployments, GPUs and
-	// efficiency - they don't have usage metrics per row)
+	table := widgets.NewTable()
+	table.Rows = append([][]string{header}, data...)
+	if state.efficiencyActive() {
+		table.ColumnWidths = efficiencyColumnWidths(termWidth-2, len(header))
+	}
+	table.TextStyle = ui.NewStyle(ui.ColorWhite)
+	table.RowSeparator = false
+	table.BorderStyle = ui.NewStyle(ui.ColorCyan)
+	table.SetRect(0, summaryHeight, termWidth, tableHeight+summaryHeight)
+	table.RowStyles[0] = ui.NewStyle(ui.ColorWhite, ui.ColorBlack, ui.ModifierBold)
+
+	// Color rows by utilization (not for deployments, GPUs and efficiency,
+	// which have no usage per row)
 	if state.mode != ViewDeployments && state.mode != ViewGPUs && !state.efficiencyActive() {
-		applyRowColors(state.table, metrics, state.showBars)
-	} else {
-		// Clear any previous row styles for deployments
-		for i := 1; i < len(state.table.Rows); i++ {
-			delete(state.table.RowStyles, i)
-		}
+		applyRowColors(table, metrics, state.showBars)
 	}
 
 	// Highlight selected namespace row if in namespace view
 	if state.mode == ViewNamespaces && len(state.namespaceList) > 0 {
 		rowMultiplier := getRowMultiplier(state.showBars && !state.efficiencyActive())
 		selectedRow := (state.selectedNamespaceIndex * rowMultiplier) + 1 // +1 for header
-		if selectedRow < len(state.table.Rows) {
-			state.table.RowStyles[selectedRow] = ui.NewStyle(ui.ColorBlack, ui.ColorCyan, ui.ModifierBold)
+		if selectedRow < len(table.Rows) {
+			table.RowStyles[selectedRow] = ui.NewStyle(ui.ColorBlack, ui.ColorCyan, ui.ModifierBold)
 		}
 	}
 
-	// Render summary bar at the top (if not compact)
-	if !state.compactMode {
-		renderSummaryBar(
-			summaryStats, termWidth, state.mode, state.selectedNamespace,
-			state.nodeLimit, state.podLimit, state.totalNodes, state.totalPods,
-			state.contextName, state.cloudProvider, state.cloudCluster,
-		)
-	}
+	// Shortcuts bar under the table
+	menuBar := widgets.NewParagraph()
+	menuBar.Border = false
+	menuBar.Text = menuText
+	menuBar.TextStyle = ui.NewStyle(ui.ColorYellow)
+	menuBar.SetRect(0, tableHeight+summaryHeight, termWidth, tableHeight+summaryHeight+1)
 
-	// Update status bar with limit information
+	statusBar := widgets.NewParagraph()
+	statusBar.Text = statusLine(state)
+	statusBar.Border = false
+	statusBar.SetRect(0, tableHeight+summaryHeight+2, termWidth, tableHeight+summaryHeight+3)
+
+	frame = append(frame, table, menuBar, statusBar)
+	// Settings panel overlay if open
+	return append(frame, settingsOverlay(state)...)
+}
+
+// statusLine is the status bar's text: the view, the time of the last
+// refresh, how many nodes or pods are shown, active filters, the sort mode,
+// and unsaved settings.
+func statusLine(state *TUIState) string {
 	modeStr := getModeString(state.mode)
 	if state.efficiencyActive() {
 		modeStr += " (EFFICIENCY)"
@@ -154,37 +190,13 @@ func updateDisplay(ctx context.Context, k8sClient kubernetes.Interface, state *T
 
 	sortInfo := fmt.Sprintf(" | Sort: %s ([1]status [2]name [3]cpu [4]memory)", getSortModeString(state.sortMode))
 
-	state.statusBar.Text = fmt.Sprintf(" %s | Updated: %s%s%s%s%s | [?]Settings [q]Quit",
+	return fmt.Sprintf(" %s | Updated: %s%s%s%s%s | [?]Settings [q]Quit",
 		modeStr,
 		state.lastUpdate.Format("15:04:05"),
 		viewingInfo,
 		filterInfo,
 		sortInfo,
 		dirtyIndicator)
-	state.statusBar.Border = false
-	state.statusBar.SetRect(0, tableHeight+summaryHeight+2, termWidth, tableHeight+summaryHeight+3)
-
-	// Position and render shortcuts bar
-	state.menuBar.SetRect(0, tableHeight+summaryHeight, termWidth, tableHeight+summaryHeight+1)
-
-	// Render base UI
-	ui.Render(state.table, state.menuBar, state.statusBar)
-
-	// Render modal overlay if open
-	if state.showSettingsModal {
-		if state.settingsModal == nil || state.modalDirty {
-			state.settingsModal = createSettingsModal(state, termWidth, termHeight)
-		}
-		ui.Render(state.settingsModal)
-
-		// Render confirmation dialog if needed
-		if state.showConfirmDiscard {
-			confirmDialog := createConfirmDialog(termWidth, termHeight)
-			ui.Render(confirmDialog)
-		}
-	}
-
-	return nil
 }
 
 // SummaryStats holds aggregate statistics for the summary bar.
@@ -246,12 +258,13 @@ func calculateSummaryStats(metrics []ResourceMetrics) SummaryStats {
 	return stats
 }
 
-// renderSummaryBar renders a summary bar at the top of the screen
-func renderSummaryBar(
-	stats SummaryStats, width int, mode ViewMode, selectedNamespace string,
-	nodeLimit, podLimit, totalNodes, totalPods int,
-	contextName, cloudProvider, cloudCluster string,
-) {
+// summaryBar builds the summary bar at the top of the screen.
+func summaryBar(stats SummaryStats, width int, state *TUIState) *widgets.Paragraph {
+	mode, selectedNamespace := state.mode, state.selectedNamespace
+	nodeLimit, podLimit := state.nodeLimit, state.podLimit
+	totalNodes, totalPods := state.totalNodes, state.totalPods
+	contextName, cloudProvider, cloudCluster := state.contextName, state.cloudProvider, state.cloudCluster
+
 	summary := widgets.NewParagraph()
 	summary.Border = true
 	summary.BorderStyle = ui.NewStyle(ui.ColorCyan)
@@ -326,7 +339,7 @@ func renderSummaryBar(
 	}
 
 	summary.SetRect(0, 0, width, 3)
-	ui.Render(summary)
+	return summary
 }
 
 // makeColoredBar creates a colored progress bar string for termui
