@@ -196,7 +196,7 @@ func TestNewGlanceCmdFlags(t *testing.T) {
 		t.Errorf("config flag not found")
 	}
 	// Subcommands inherit both.
-	for _, sub := range []string{"pods", "deployments", "gpus", "live"} {
+	for _, sub := range []string{"pods", "deployments", "gpus", "tui", "live"} {
 		c, _, err := cmd.Find([]string{sub})
 		if err != nil {
 			t.Fatalf("subcommand %s not found: %v", sub, err)

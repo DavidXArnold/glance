@@ -23,7 +23,7 @@ import (
 	metricsclientset "k8s.io/metrics/pkg/client/clientset/versioned"
 )
 
-// defaultMetricsMinInterval is how long live mode reuses metrics before
+// defaultMetricsMinInterval is how long the TUI reuses metrics before
 // fetching them again. metrics-server scrapes kubelets every 15s by default,
 // so polling it more often returns the same numbers while costing a full
 // list of every pod's metrics.

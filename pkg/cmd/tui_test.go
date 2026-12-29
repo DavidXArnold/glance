@@ -14,58 +14,78 @@ limitations under the License.
 package cmd
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	ui "github.com/gizak/termui/v3"
+	"github.com/spf13/viper"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
-func TestNewLiveCmdNotNil(t *testing.T) {
+func TestNewTUICmdNotNil(t *testing.T) {
 	gc, err := NewGlanceConfig()
 	if err != nil {
 		t.Fatalf("NewGlanceConfig() failed: %v", err)
 	}
 
-	cmd := NewLiveCmd(gc)
+	cmd := NewTUICmd(gc)
 
-	if cmd.Use != "live" {
-		t.Errorf("NewLiveCmd() Use = %q, want %q", cmd.Use, "live")
+	if cmd.Use != "tui" {
+		t.Errorf("NewTUICmd() Use = %q, want %q", cmd.Use, "tui")
+	}
+	if len(cmd.Aliases) != 1 || cmd.Aliases[0] != "live" {
+		t.Errorf("NewTUICmd() Aliases = %q, want [live]", cmd.Aliases)
 	}
 
 	if cmd.Short == "" {
-		t.Errorf("NewLiveCmd() Short is empty")
+		t.Errorf("NewTUICmd() Short is empty")
 	}
 
-	if cmd.Long == "" {
-		t.Errorf("NewLiveCmd() Long is empty")
+	// The help says what happened to the old name.
+	if !strings.Contains(cmd.Long, `"kubectl glance live" still works`) {
+		t.Errorf("NewTUICmd() Long does not mention the live alias:\n%s", cmd.Long)
 	}
 }
 
-func TestNewLiveCmdFlags(t *testing.T) {
+// TestNewTUICmdFlags checks that the TUI keeps every flag live had, with the
+// same shorthands and defaults.
+func TestNewTUICmdFlags(t *testing.T) {
 	gc, err := NewGlanceConfig()
 	if err != nil {
 		t.Fatalf("NewGlanceConfig() failed: %v", err)
 	}
 
-	cmd := NewLiveCmd(gc)
+	cmd := NewTUICmd(gc)
 
-	if cmd.Flags() == nil {
-		t.Errorf("Live command flags is nil")
-	}
-
-	refreshFlag := cmd.Flags().Lookup("refresh")
-	if refreshFlag == nil {
-		t.Errorf("refresh flag not found")
-		return
-	}
-
-	if refreshFlag.Shorthand != "r" {
-		t.Errorf("refresh flag shorthand = %q, want %q", refreshFlag.Shorthand, "r")
-	}
-
-	if refreshFlag.DefValue != "2" {
-		t.Errorf("refresh flag default = %q, want %q", refreshFlag.DefValue, "2")
+	for _, tt := range []struct{ name, shorthand, def string }{
+		{"refresh", "r", "2"},
+		{"node-limit", "", "20"},
+		{"pod-limit", "", "100"},
+		{"max-concurrent", "", "50"},
+		{"sort-by", "", "status"},
+		{"watch-cache", "", "true"},
+	} {
+		f := cmd.Flags().Lookup(tt.name)
+		if f == nil {
+			t.Errorf("--%s flag not found", tt.name)
+			continue
+		}
+		if f.Shorthand != tt.shorthand {
+			t.Errorf("--%s shorthand = %q, want %q", tt.name, f.Shorthand, tt.shorthand)
+		}
+		if f.DefValue != tt.def {
+			t.Errorf("--%s default = %q, want %q", tt.name, f.DefValue, tt.def)
+		}
 	}
 }
 
@@ -194,37 +214,63 @@ func TestMultiplyQuantity(t *testing.T) {
 	}
 }
 
-func TestLiveStateCreation(t *testing.T) {
-	state := &LiveState{
+func TestTUIStateCreation(t *testing.T) {
+	state := &TUIState{
 		mode:              ViewNamespaces,
 		selectedNamespace: "default",
 		refreshInterval:   2,
 	}
 
 	if state.mode != ViewNamespaces {
-		t.Errorf("LiveState mode = %v, want %v", state.mode, ViewNamespaces)
+		t.Errorf("TUIState mode = %v, want %v", state.mode, ViewNamespaces)
 	}
 
 	if state.selectedNamespace != "default" {
-		t.Errorf("LiveState selectedNamespace = %q, want %q", state.selectedNamespace, "default")
+		t.Errorf("TUIState selectedNamespace = %q, want %q", state.selectedNamespace, "default")
 	}
 }
 
-func TestGlanceCmdHasLiveSubcommand(t *testing.T) {
+func TestGlanceCmdHasTUISubcommand(t *testing.T) {
 	cmd := NewGlanceCmd()
 
-	// Check that the live subcommand was added
-	liveCmd := cmd.Commands()
-	found := false
-	for _, subcmd := range liveCmd {
-		if subcmd.Use == "live" {
-			found = true
-			break
-		}
+	tui, _, err := cmd.Find([]string{"tui"})
+	if err != nil || tui.Name() != "tui" {
+		t.Fatalf("tui subcommand not found: %v", err)
 	}
+	// The old name runs the same command.
+	live, _, err := cmd.Find([]string{"live"})
+	if err != nil || live != tui {
+		t.Fatalf("live does not resolve to the tui command: %v", err)
+	}
+}
 
-	if !found {
-		t.Errorf("glance command does not have 'live' subcommand")
+// TestLiveAliasPrintsRenameNotice checks that starting the TUI as live says
+// it is now tui, before anything can fail, and that tui does not.
+func TestLiveAliasPrintsRenameNotice(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing-kubeconfig")
+	config := filepath.Join(t.TempDir(), "config")
+	for _, tt := range []struct {
+		name       string
+		wantNotice bool
+	}{
+		{"live", true},
+		{"tui", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			resetViper(t)
+			cmd := NewGlanceCmd()
+			var stderr bytes.Buffer
+			cmd.SetArgs([]string{tt.name, "--kubeconfig", missing, "--config", config})
+			cmd.SetOut(io.Discard)
+			cmd.SetErr(&stderr)
+			err := cmd.Execute()
+			if err == nil || !strings.Contains(err.Error(), "failed to get kubernetes config") {
+				t.Fatalf("error = %v, want the missing kubeconfig to fail the command", err)
+			}
+			if got := strings.Contains(stderr.String(), liveRenamedNotice); got != tt.wantNotice {
+				t.Errorf("notice printed = %v, want %v; stderr:\n%s", got, tt.wantNotice, stderr.String())
+			}
+		})
 	}
 }
 
@@ -369,7 +415,7 @@ func TestAddProgressBars(t *testing.T) {
 }
 
 func TestSettingsModal(t *testing.T) {
-	state := &LiveState{
+	state := &TUIState{
 		showBars:        true,
 		showPercentages: false,
 		compactMode:     true,
@@ -394,34 +440,6 @@ func TestSettingsModal(t *testing.T) {
 	}
 }
 
-func TestLiveStateToggles(t *testing.T) {
-	state := &LiveState{
-		showBars:        true,
-		showPercentages: true,
-		compactMode:     false,
-	}
-
-	if !state.showBars {
-		t.Errorf("showBars should be true initially")
-	}
-
-	// Test that toggles would work
-	state.showBars = !state.showBars
-	if state.showBars {
-		t.Errorf("showBars should be false after toggle")
-	}
-
-	state.showPercentages = !state.showPercentages
-	if state.showPercentages {
-		t.Errorf("showPercentages should be false after toggle")
-	}
-
-	state.compactMode = !state.compactMode
-	if !state.compactMode {
-		t.Errorf("compactMode should be true after toggle")
-	}
-}
-
 func contains(s, substr string) bool {
 	for i := 0; i <= len(s)-len(substr); i++ {
 		if s[i:i+len(substr)] == substr {
@@ -437,7 +455,7 @@ func contains(s, substr string) bool {
 // on screen with one line per row (issue #50).
 func TestSettingsModalKeepsSelectionVisible(t *testing.T) {
 	for _, termHeight := range []int{8, 12, 20, 60} {
-		state := &LiveState{nodeLimit: 20, podLimit: 100}
+		state := &TUIState{nodeLimit: 20, podLimit: 100}
 		initPendingState(state)
 		allRows := buildSettingsRows(state)
 
@@ -506,5 +524,79 @@ func TestCheckboxSurvivesStyleParsing(t *testing.T) {
 		if !strings.Contains(got.String(), "]") {
 			t.Errorf("%q renders as %q, missing the closing bracket", value, got.String())
 		}
+	}
+}
+
+func TestParseSortMode(t *testing.T) {
+	for in, want := range map[string]SortMode{
+		"status": SortByStatus, "name": SortByName, "cpu": SortByCPU, "memory": SortByMemory, "mem": SortByMemory,
+		"": SortByStatus, "bogus": SortByStatus,
+	} {
+		if got := parseSortMode(in); got != want {
+			t.Errorf("parseSortMode(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+// TestNewTUIState checks the state the TUI starts with: options, saved
+// settings, the node count, the cloud provider, and the kubeconfig context.
+func TestNewTUIState(t *testing.T) {
+	ctx := context.Background()
+	isolateConfig(t)
+	viper.Set("show-gpu", true)
+	viper.Set("show-node-age", true)
+	viper.Set("filter-node-group", "general")
+
+	aws := tuiTestNode("ip-10-0-0-1", true, nil)
+	aws.Spec.ProviderID = "aws:///us-east-1a/i-0abc"
+	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
+	if err := os.WriteFile(kubeconfig, []byte(`apiVersion: v1
+kind: Config
+clusters:
+- name: test-cluster
+  cluster:
+    server: https://127.0.0.1:1
+contexts:
+- name: test-context
+  context:
+    cluster: test-cluster
+current-context: test-context
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gc, err := NewGlanceConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	*gc.configFlags.KubeConfig = kubeconfig
+
+	opts := tuiOptions{refreshInterval: 5 * time.Second, nodeLimit: 7, podLimit: 70, maxConcurrent: 3,
+		sortMode: SortByCPU, namespace: "web"}
+	state := newTUIState(ctx, apiLister{client: fake.NewClientset(aws)}, nil, gc, opts)
+	if state.mode != ViewNodes || state.selectedNamespace != "web" || state.sortMode != SortByCPU ||
+		state.nodeLimit != 7 || state.podLimit != 70 || state.maxConcurrent != 3 || state.refreshInterval != 5*time.Second {
+		t.Errorf("options not applied: %+v", state)
+	}
+	if !state.showBars || !state.showPercentages || !state.showGPU || !state.showNodeAge || state.filterNodeGroup != "general" {
+		t.Errorf("display settings not applied: %+v", state)
+	}
+	if state.totalNodes != 1 || state.cloudProvider != "AWS" || state.showCloudInfo {
+		t.Errorf("nodes %d, provider %q, cloud columns %v", state.totalNodes, state.cloudProvider, state.showCloudInfo)
+	}
+	if state.contextName != "test-context" || state.cloudCluster != "test-cluster" {
+		t.Errorf("context %q, cluster %q", state.contextName, state.cloudCluster)
+	}
+
+	// Cloud columns stay on when asked for, even without a cloud provider; a
+	// failed node list leaves the count at zero.
+	viper.Set("show-cloud-provider", true)
+	failing := fake.NewClientset()
+	failing.PrependReactor("list", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("forbidden")
+	})
+	state = newTUIState(ctx, apiLister{client: failing}, nil, nil, opts)
+	if !state.showCloudInfo || state.totalNodes != 0 || state.cloudProvider != "" || state.contextName != "" {
+		t.Errorf("cloud columns %v, nodes %d, provider %q, context %q",
+			state.showCloudInfo, state.totalNodes, state.cloudProvider, state.contextName)
 	}
 }

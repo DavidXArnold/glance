@@ -34,7 +34,7 @@ import (
 	"k8s.io/client-go/tools/cache"
 )
 
-// clusterLister lists the nodes, pods and namespaces that live mode reads on
+// clusterLister lists the nodes, pods and namespaces that the TUI reads on
 // every refresh. apiLister queries the API server each time; WatchCache serves
 // the same data from informers, which list once and then stream changes.
 type clusterLister interface {
@@ -97,7 +97,7 @@ func (a apiLister) ListNamespaces(ctx context.Context) ([]string, error) {
 }
 
 // WatchCache serves nodes, pods and namespaces from shared informers. After
-// the initial list, the API server only streams changes, instead of live mode
+// the initial list, the API server only streams changes, instead of the TUI
 // re-listing every pod in the cluster on every refresh. Reads come straight
 // from the informer indexes; nothing is copied per event.
 type WatchCache struct {

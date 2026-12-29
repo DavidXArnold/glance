@@ -26,7 +26,7 @@ func NewPodsCmd(gc *GlanceConfig) *cobra.Command {
 		Short: "Show pod-level resource usage (static view)",
 		Long: `Display a static snapshot of pod-level resource requests, limits, and usage.
 
-This mirrors the live Pods view but runs once and exits, suitable for scripting.
+This mirrors the TUI's Pods view but runs once and exits, suitable for scripting.
 Uses the kubeconfig context's namespace; pass -n to pick one or -A for all namespaces.
 Respects --selector and --field-selector. Supports -o txt|pretty|wide|json|yaml;
 wide adds the GPU column, QoS class, node and age, and --no-headers prints only
@@ -107,7 +107,7 @@ func NewDeploymentsCmd(gc *GlanceConfig) *cobra.Command {
 		Short: "Show deployment-level resource usage (static view)",
 		Long: `Display a static snapshot of deployment-level resource requests, limits, and replica status.
 
-This mirrors the live Deployments view but runs once and exits.
+This mirrors the TUI's Deployments view but runs once and exits.
 Uses the kubeconfig context's namespace; pass -n to pick one or -A for all namespaces.
 Respects --selector and --field-selector. Supports -o txt|pretty|wide|json|yaml;
 wide adds the GPU column and age, and --no-headers prints only the rows.`,
@@ -210,7 +210,7 @@ func addStaticSortFlag(cmd *cobra.Command, sortBy *string, resourceNote string) 
 }
 
 // parseStaticSort parses a --sort-by value. "mem" and "ns" are accepted as
-// short forms, as in live mode.
+// short forms, as in the TUI.
 func parseStaticSort(s string) (staticSort, error) {
 	switch by := staticSort(strings.ToLower(strings.TrimSpace(s))); by {
 	case "", "ns":
@@ -244,7 +244,7 @@ func compareRows(a, b rowOrder, by staticSort) int {
 	case staticSortMemory:
 		c = cmp.Compare(b.memory, a.memory)
 	case staticSortStatus:
-		// Unhealthy rows first, then the busiest first, as in live mode.
+		// Unhealthy rows first, then the busiest first, as in the TUI.
 		if a.healthy != b.healthy {
 			if !a.healthy {
 				return -1

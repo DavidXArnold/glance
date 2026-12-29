@@ -110,7 +110,7 @@ func podNames(pods []*v1.Pod) []string {
 }
 
 // TestWatchCacheMatchesAPI checks that the cache returns the same objects as
-// direct API lists for the selectors live mode and the GPU view use.
+// direct API lists for the selectors the TUI and the GPU view use.
 func TestWatchCacheMatchesAPI(t *testing.T) {
 	objs := syntheticCluster(8, 5, 3)
 	api := apiLister{client: fake.NewClientset(objs...)}
@@ -288,11 +288,11 @@ func TestMetricsCacheInterval(t *testing.T) {
 	}
 }
 
-// BenchmarkLivePodRefresh compares what one live refresh costs the client
+// BenchmarkTUIPodRefresh compares what one TUI refresh costs the client
 // for the pod list on a 1,000-node, 30,000-pod cluster: decoding a full API
 // list response (what every refresh did before) versus reading the informer
 // cache. The API server's own cost of serializing the list is not included.
-func BenchmarkLivePodRefresh(b *testing.B) {
+func BenchmarkTUIPodRefresh(b *testing.B) {
 	objs := syntheticCluster(1000, 30, 50)
 	list := &v1.PodList{}
 	for _, o := range objs {
@@ -360,12 +360,12 @@ func TestWatchCacheForbiddenWatchFallsBack(t *testing.T) {
 	}
 }
 
-// benchLiveState returns live state backed by a synced cache of a synthetic
+// benchTUIState returns TUI state backed by a synced cache of a synthetic
 // cluster, with no metrics.
-func benchLiveState(b *testing.B, numNodes, podsPerNode int) *LiveState {
+func benchTUIState(b *testing.B, numNodes, podsPerNode int) *TUIState {
 	b.Helper()
 	wc := startedCache(b, syntheticCluster(numNodes, podsPerNode, 50)...)
-	return &LiveState{
+	return &TUIState{
 		lister:        wc,
 		metrics:       newMetricsCache(metricsfake.NewSimpleClientset(), defaultMetricsMinInterval),
 		maxConcurrent: defaultMaxConcurrent,
@@ -376,10 +376,11 @@ func benchLiveState(b *testing.B, numNodes, podsPerNode int) *LiveState {
 	}
 }
 
-// BenchmarkLiveRefresh measures one live refresh per view against a synced
-// cache of 1,000 nodes and 30,000 pods: the CPU glance spends per tick.
-func BenchmarkLiveRefresh(b *testing.B) {
-	state := benchLiveState(b, 1000, 30)
+// BenchmarkTUIRefresh measures fetching each view's data for one TUI refresh
+// against a synced cache of 1,000 nodes and 30,000 pods: the CPU glance spends
+// per tick before drawing (see BenchmarkTUIFrame).
+func BenchmarkTUIRefresh(b *testing.B) {
+	state := benchTUIState(b, 1000, 30)
 	ctx := context.Background()
 	views := []struct {
 		name  string
@@ -389,6 +390,16 @@ func BenchmarkLiveRefresh(b *testing.B) {
 		{"namespaces", func() error { _, _, _, err := fetchNamespaceData(ctx, state); return err }},
 		{"pods-all", func() error { _, _, _, err := fetchPodData(ctx, "", state); return err }},
 		{"gpus", func() error { _, _, err := fetchGPUData(ctx, state.lister); return err }},
+		{"namespaces-efficiency", func() error {
+			state.mode, state.showEfficiency = ViewNamespaces, true
+			_, _, err := fetchEfficiencyData(ctx, state)
+			return err
+		}},
+		{"pods-efficiency", func() error {
+			state.mode, state.showEfficiency = ViewPods, true
+			_, _, err := fetchEfficiencyData(ctx, state)
+			return err
+		}},
 	}
 	for _, v := range views {
 		b.Run(v.name, func(b *testing.B) {

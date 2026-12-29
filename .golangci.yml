@@ -40,8 +40,9 @@ linters:
       disable:
       - fieldalignment
     gocyclo:
-      # The live TUI event and render loops are currently 20-28; splitting them
-      # is tracked in #43. Lower this as they are broken up.
+      # Since the TUI was split up (#43), its functions are at most 17. The
+      # highest now are renderPretty and table in render.go (24-27) and a few
+      # table-driven tests (up to 28). Lower this as those are broken up.
       min-complexity: 30
     dupl:
       threshold: 100

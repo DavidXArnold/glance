@@ -126,7 +126,7 @@ func TestFetchEfficiencyData(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			state := &LiveState{
+			state := &TUIState{
 				lister: lister, metrics: metrics, mode: tt.mode, selectedNamespace: tt.namespace,
 				showEfficiency: true, podLimit: 100, sortMode: SortByStatus,
 			}
@@ -151,7 +151,7 @@ func TestFetchEfficiencyData(t *testing.T) {
 	}
 
 	// The toggle does not affect views without efficiency.
-	if (&LiveState{showEfficiency: true, mode: ViewNodes}).efficiencyActive() {
+	if (&TUIState{showEfficiency: true, mode: ViewNodes}).efficiencyActive() {
 		t.Error("efficiency should not apply to the nodes view")
 	}
 }

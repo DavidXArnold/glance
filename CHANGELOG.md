@@ -16,11 +16,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The pods JSON includes each pod's `Node`, `QOSClass`, and `CreationTime`, deployments include `CreationTime`, and the node view's JSON includes `ProviderID` and the node group, region, instance type, and capacity type from node labels.
 
 ### Changed
+- `kubectl glance live` is now `kubectl glance tui`. `live` still works, with the same flags, and prints a one-line reminder that the command is now `tui`; the `live` name will be deprecated in a future release (#43).
 - An unknown `-o` or `--sort-by` value is an error, reported before glance contacts the cluster; glance used to fall back to a table silently. `-o` is no longer case-sensitive. `pods`, `deployments`, `gpus`, and `efficiency` reject `dash`, `pie`, and `chart`, which only rendered as tables there, and `pods`, `deployments`, and `gpus` reject extra arguments.
 
 ### Fixed
-- The static node view's `--show-node-group` column shows the node group or pool from node labels (EKS, GKE, AKS, kops), as live mode does; it was empty unless `--show-cloud-provider` fetched cloud metadata.
-- Nodes whose provider ID has no `provider://` prefix no longer crash live mode at startup or the static view with `--show-cloud-provider`.
+- The static node view's `--show-node-group` column shows the node group or pool from node labels (EKS, GKE, AKS, kops), as the TUI does; it was empty unless `--show-cloud-provider` fetched cloud metadata.
+- Nodes whose provider ID has no `provider://` prefix no longer crash the TUI at startup or the static view with `--show-cloud-provider`.
+- ←/→ in the TUI's settings panel change the node and pod limits; they did nothing (#43).
+- Closing the TUI's settings panel, by saving with `s`, with `Esc`, or by confirming a discard, redraws the screen at once. The panel stayed on screen, and saved settings did not show, until the next refresh (#43).
+- Resizing the terminal while the settings panel is open redraws the whole screen at the new size, not just the panel (#43).
+- TUI rows no longer keep a color or the selection highlight from the previous layout: after toggling progress bars in the Namespaces view, for example, a bar row could stay highlighted next to the selected namespace (#43).
 
 ## [0.5.1] - 2026-12-11
 

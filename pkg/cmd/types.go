@@ -46,7 +46,7 @@ type (
 	Glance      = core.Glance
 )
 
-// Table column headers shared by the static and live renderers.
+// Table column headers shared by the static and TUI renderers.
 const (
 	headerNode           = "NODE"
 	headerNamespace      = "NAMESPACE"
@@ -71,4 +71,25 @@ const (
 	logFieldProvider    = "provider"
 	logFieldProviderID  = "provider_id"
 	logFieldInstanceKey = "instance_key"
+)
+
+// Status icons and labels, and sort mode names, shared by the static views
+// and the TUI.
+const (
+	// Status icons
+	statusReady    = "✓"
+	statusNotReady = "⊘"
+	statusRunning  = "●"
+	statusPending  = "○"
+	statusFailed   = "✗"
+
+	// Status text labels
+	nodeStatusReady    = "Ready"
+	nodeStatusNotReady = "NotReady"
+
+	// Sort mode names, shared by --sort-by in the TUI and the static views.
+	sortByStatus = "status"
+	sortByName   = "name"
+	sortByCPU    = "cpu"
+	sortByMemory = "memory"
 )
