@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -377,6 +378,33 @@ func apiCalls(actions []k8stesting.Action) []string {
 	return calls
 }
 
+// waitForWatches waits until every informer that listed a resource has also
+// started watching it. Start returns once the lists have synced, and each
+// informer opens its watch a moment later; counting requests before then can
+// catch that watch.
+func waitForWatches(t *testing.T, client *fake.Clientset) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		listed, watched := map[string]bool{}, map[string]bool{}
+		for _, a := range client.Actions() {
+			switch a.GetVerb() {
+			case "list":
+				listed[a.GetResource().Resource] = true
+			case "watch":
+				watched[a.GetResource().Resource] = true
+			}
+		}
+		if len(listed) > 0 && maps.Equal(listed, watched) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("informers listed %v but are watching only %v", listed, watched)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // TestTUIRefreshAPICalls pins the API calls each view makes per refresh, on a
 // cluster of 20 nodes and 3 namespaces. With the watch cache only the
 // Deployments view calls the Kubernetes API. Without it (--watch-cache=false)
@@ -392,6 +420,7 @@ func TestTUIRefreshAPICalls(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(cache.Stop)
+	waitForWatches(t, client)
 
 	nodesAndPods := []string{"list nodes", "list pods"}
 	pods := []string{"list pods"}
