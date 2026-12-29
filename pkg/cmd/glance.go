@@ -34,6 +34,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/kubernetes"
 	metricsV1beta1api "k8s.io/metrics/pkg/apis/metrics/v1beta1"
 	metricsclientset "k8s.io/metrics/pkg/client/clientset/versioned"
@@ -349,10 +350,14 @@ func NewGlanceCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("failed to create kubernetes client: %w", err)
 			}
+			metricsClient, err := metricsclientset.NewForConfig(gc.restConfig)
+			if err != nil {
+				return fmt.Errorf("failed to create metrics client: %w", err)
+			}
 
 			// Errors are printed once by the entrypoint (cmd/glance.go), which
 			// writes to stderr even when logs are redirected to a file.
-			return GlanceK8s(cmd.Context(), k8sClient, gc)
+			return GlanceK8s(cmd.Context(), k8sClient, metricsClient, gc)
 		},
 	}
 
@@ -379,10 +384,17 @@ func NewGlanceCmd() *cobra.Command {
 	return cmd
 }
 
-// GlanceK8s displays cluster information for a given clientset
-// GlanceK8s performs the core glance operation on a Kubernetes cluster.
+// GlanceK8s collects node allocation and usage through the given clients and
+// prints the node view in gc's output format. It returns errors instead of
+// exiting, so the entrypoint decides the exit code and tests can drive it
+// with fake clients.
 // nolint gocyclo
-func GlanceK8s(ctx context.Context, k8sClient *kubernetes.Clientset, gc *GlanceConfig) (err error) {
+func GlanceK8s(
+	ctx context.Context,
+	k8sClient kubernetes.Interface,
+	metricsClient metricsclientset.Interface,
+	gc *GlanceConfig,
+) error {
 
 	nodes, err := getNodes(ctx, k8sClient)
 	if err != nil {
@@ -394,33 +406,25 @@ func GlanceK8s(ctx context.Context, k8sClient *kubernetes.Clientset, gc *GlanceC
 		return fmt.Errorf("%s: No Nodes found", clusterName)
 	}
 
-	k8sver, err := k8sClient.Discovery().ServerVersion()
+	// The context-aware call is cancelled with the command (Ctrl-C).
+	k8sver, err := discovery.ToServerVersionInterfaceWithContext(k8sClient.Discovery()).ServerVersionWithContext(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get server version: %w", err)
-	}
-
-	// Respect the explicit --show-cloud-provider flag or config value as-is.
-	// Default behavior is to keep cloud-provider columns hidden unless enabled
-	// by the user via flags or configuration.
-
-	metricsClientset, err := metricsclientset.NewForConfig(gc.restConfig)
-	if err != nil {
-		return err
 	}
 
 	// Build pod and metrics maps using list+group patterns similar to live mode.
 	podsByNode, err := buildNonTerminatedPodsByNode(ctx, k8sClient)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to list pods: %w", err)
 	}
 
 	// Without metrics-server, requests, limits and capacity are still useful:
 	// show them with usage as n/a unless --require-metrics is set.
 	metricsAvailable := true
-	nodeMetricsByName, err := buildNodeMetricsByName(ctx, metricsClientset)
+	nodeMetricsByName, err := buildNodeMetricsByName(ctx, metricsClient)
 	if err != nil {
 		if !isMetricsServerNotAvailable(err) {
-			return err
+			return fmt.Errorf("failed to get node metrics: %w", err)
 		}
 		log.Debugf("metrics API unavailable: %v", err)
 		if viper.GetBool("require-metrics") {
@@ -449,9 +453,9 @@ func GlanceK8s(ctx context.Context, k8sClient *kubernetes.Clientset, gc *GlanceC
 	}
 
 	// Set cluster info for display in summary
-	totals.ClusterInfo = core.ClusterInfo{
-		Host:          gc.restConfig.Host,
-		MasterVersion: k8sver.GitVersion,
+	totals.ClusterInfo = core.ClusterInfo{MasterVersion: k8sver.GitVersion}
+	if gc.restConfig != nil {
+		totals.ClusterInfo.Host = gc.restConfig.Host
 	}
 	totals.ClusterInfo.Context, totals.ClusterInfo.Cluster = getContextAndCluster(gc)
 
@@ -509,7 +513,7 @@ func applyNodeMetadata(n *v1.Node, ns *NodeStats) {
 	}
 }
 
-func getNodes(ctx context.Context, clientset *kubernetes.Clientset) (nodes *v1.NodeList, err error) {
+func getNodes(ctx context.Context, clientset kubernetes.Interface) (nodes *v1.NodeList, err error) {
 	nodes, err = clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{
 		ResourceVersion: "0",
 		LabelSelector:   viper.GetString("selector"),
@@ -524,7 +528,7 @@ func getNodes(ctx context.Context, clientset *kubernetes.Clientset) (nodes *v1.N
 // buildNonTerminatedPodsByNode fetches all non-terminated pods once and groups
 // them by node name. This mirrors the live path's list+group pattern and
 // avoids per-node pod list calls.
-func buildNonTerminatedPodsByNode(ctx context.Context, clientset *kubernetes.Clientset) (map[string][]*v1.Pod, error) {
+func buildNonTerminatedPodsByNode(ctx context.Context, clientset kubernetes.Interface) (map[string][]*v1.Pod, error) {
 	podsByNode := make(map[string][]*v1.Pod)
 
 	// ResourceVersion "0" is served from the API server's watch cache.
@@ -551,7 +555,7 @@ func buildNonTerminatedPodsByNode(ctx context.Context, clientset *kubernetes.Cli
 // node name. Callers can decide how strictly to enforce metrics presence.
 func buildNodeMetricsByName(
 	ctx context.Context,
-	metricsClient *metricsclientset.Clientset,
+	metricsClient metricsclientset.Interface,
 ) (map[string]*metricsV1beta1api.NodeMetrics, error) {
 	metricsList, err := metricsClient.MetricsV1beta1().NodeMetricses().List(ctx, metav1.ListOptions{
 		ResourceVersion: "0",

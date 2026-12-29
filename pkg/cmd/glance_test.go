@@ -207,14 +207,6 @@ func TestNewGlanceCmdFlags(t *testing.T) {
 	}
 }
 
-// TestGlanceK8sErrorPropagation documents the intent that GlanceK8s should
-// return errors instead of exiting the process. It is currently skipped
-// because reliably provoking an error without a real cluster or heavy
-// mocking is non-trivial.
-func TestGlanceK8sErrorPropagation(t *testing.T) {
-	t.Skip("TODO(issue 20): full GlanceK8s integration error test still requires a richer fake clientset")
-}
-
 func TestIsMetricsServerNotAvailable(t *testing.T) {
 	tests := []struct {
 		name     string
