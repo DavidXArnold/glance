@@ -11,9 +11,17 @@ stages:
 - test
 - build
 - release
+- stats
+
+# The weekly download-stats pipeline runs only the download-stats job.
+.not-download-stats:
+  except:
+    variables:
+    - $SCHEDULED_JOB == "download-stats"
 
 # Run on all branches
 lint:
+  extends: .not-download-stats
   stage: lint
   image: golangci/golangci-lint:v2.14.0
   script:
@@ -21,12 +29,14 @@ lint:
   - golangci-lint run -v --timeout=5m
 
 test:
+  extends: .not-download-stats
   stage: test
   script:
   - make test
 
 # Build all platform binaries
 build:
+  extends: .not-download-stats
   stage: build
   script:
   # Use tag version if available (strips 'v' prefix), otherwise use version.go
@@ -258,3 +268,17 @@ release-github:
       fi
     done
     echo "GitHub release ${CI_COMMIT_TAG} is ready with assets."
+
+# Record GitHub's release download counts once a week. GitHub keeps only
+# running totals, so hack/download-stats.sh commits a dated snapshot to the
+# download-stats branch. A pipeline schedule on main sets
+# SCHEDULED_JOB=download-stats; run it by hand from Build > Pipeline schedules.
+download-stats:
+  stage: stats
+  image: alpine:latest
+  rules:
+  - if: $SCHEDULED_JOB == "download-stats" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  before_script:
+  - apk add --no-cache curl git jq
+  script:
+  - STATS_REMOTE="https://oauth2:${GL_CI_TOKEN}@gitlab.com/${CI_PROJECT_PATH}.git" sh hack/download-stats.sh

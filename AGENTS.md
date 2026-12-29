@@ -165,6 +165,7 @@ make build-all      # Build for all platforms (darwin, linux, windows)
 - Release jobs only trigger on semver tags (`v*.*.*`)
 - Uses `golang:1.26` Docker image
 - Release jobs checkout latest `main` before pushing manifest updates (to avoid non-fast-forward errors)
+- Download stats: a weekly pipeline schedule on `main` sets `SCHEDULED_JOB=download-stats`, which runs only the `download-stats` job (`lint`, `test` and `build` extend `.not-download-stats` to stay out of it). The job runs `hack/download-stats.sh`, which commits GitHub's per-asset download totals (`downloads.csv`) and daily clones and views (`traffic.csv`) to the `download-stats` branch, pushing with `GL_CI_TOKEN` and `-o ci.skip`. GitHub keeps only running totals and 14 days of traffic, so that branch is the only history; a week's downloads are the difference between two snapshots. Run it by hand from Build > Pipeline schedules.
 
 ## Important Files to Keep in Sync
 
