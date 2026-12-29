@@ -2,7 +2,7 @@
 Package cmd contains the kubectl-glance CLI commands and shared helpers.
 
 This file defines reusable aggregation helpers for pods and deployments that
-are used by both the live TUI (live.go) and static CLI views.
+are used by both the TUI (tui_*.go) and static CLI views.
 */
 
 package cmd
@@ -66,7 +66,7 @@ type DeploymentSummaryRow struct {
 }
 
 // CollectPodStats aggregates pod-level resource stats for a given namespace and optional selectors.
-// It is a shared helper used by both static pod views and the live TUI.
+// It is a shared helper used by both static pod views and the TUI.
 func CollectPodStats(
 	ctx context.Context,
 	k8sClient kubernetes.Interface,
@@ -77,7 +77,7 @@ func CollectPodStats(
 ) ([]PodSummaryRow, error) {
 	// List pods in the namespace using the provided selectors (if any).
 	// Use ResourceVersion="0" to leverage the API server watch cache for
-	// consistent behavior with live views and better performance.
+	// consistent behavior with the TUI and better performance.
 	listOptions := buildListOptions(selector, fieldSelector)
 
 	pods, err := k8sClient.CoreV1().Pods(namespace).List(ctx, listOptions)
@@ -99,7 +99,7 @@ func CollectPodStats(
 }
 
 // podSummaryRows builds pod summary rows from pods and their metrics
-// (podMetrics may be nil). The live view calls it with cached pods.
+// (podMetrics may be nil). The TUI calls it with cached pods.
 func podSummaryRows(pods []*v1.Pod, podMetrics *metricsv1beta1.PodMetricsList) []PodSummaryRow {
 	// Key by namespace and name: when listing all namespaces, pod names are
 	// not unique (e.g. StatefulSet pods such as redis-0).
@@ -183,7 +183,7 @@ func CollectDeploymentStats(
 	fieldSelector fields.Selector,
 ) ([]DeploymentSummaryRow, error) {
 	// Use ResourceVersion="0" to leverage the API server watch cache, matching
-	// the behavior used by live views for consistency and performance.
+	// the behavior used by the TUI for consistency and performance.
 	listOptions := buildListOptions(selector, fieldSelector)
 
 	deployments, err := k8sClient.AppsV1().Deployments(namespace).List(ctx, listOptions)

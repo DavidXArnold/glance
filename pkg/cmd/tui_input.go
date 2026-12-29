@@ -32,7 +32,7 @@ var viewModeKeys = map[string]ViewMode{
 	"G": ViewGPUs,
 }
 
-func handleUIEvent(ctx context.Context, e ui.Event, k8sClient kubernetes.Interface, state *LiveState) bool {
+func handleUIEvent(ctx context.Context, e ui.Event, k8sClient kubernetes.Interface, state *TUIState) bool {
 	// Handle confirmation dialog first if active
 	if state.showConfirmDiscard {
 		handleConfirmEvent(e, state)
@@ -149,7 +149,7 @@ func handleUIEvent(ctx context.Context, e ui.Event, k8sClient kubernetes.Interfa
 }
 
 // handleUpArrow handles up arrow key navigation in namespace view.
-func handleUpArrow(state *LiveState) {
+func handleUpArrow(state *TUIState) {
 	if state.mode == ViewNamespaces && len(state.namespaceList) > 0 {
 		if state.selectedNamespaceIndex > 0 {
 			state.selectedNamespaceIndex--
@@ -158,7 +158,7 @@ func handleUpArrow(state *LiveState) {
 }
 
 // handleDownArrow handles down arrow key navigation in namespace view.
-func handleDownArrow(state *LiveState) {
+func handleDownArrow(state *TUIState) {
 	if state.mode == ViewNamespaces && len(state.namespaceList) > 0 {
 		if state.selectedNamespaceIndex < len(state.namespaceList)-1 {
 			state.selectedNamespaceIndex++
@@ -167,7 +167,7 @@ func handleDownArrow(state *LiveState) {
 }
 
 // handleEnterKey handles enter key to select namespace and switch to pods view.
-func handleEnterKey(state *LiveState) {
+func handleEnterKey(state *TUIState) {
 	if state.mode == ViewNamespaces && len(state.namespaceList) > 0 {
 		state.selectedNamespace = state.namespaceList[state.selectedNamespaceIndex]
 		state.mode = ViewPods
@@ -175,14 +175,14 @@ func handleEnterKey(state *LiveState) {
 }
 
 // handleLeftArrow handles left arrow key to cycle to previous namespace.
-func handleLeftArrow(ctx context.Context, state *LiveState) {
+func handleLeftArrow(ctx context.Context, state *TUIState) {
 	if state.mode == ViewPods || state.mode == ViewDeployments {
 		state.selectedNamespace = getPreviousNamespace(ctx, state.lister, state.selectedNamespace)
 	}
 }
 
 // handleRightArrow handles right arrow key to cycle to next namespace.
-func handleRightArrow(ctx context.Context, state *LiveState) {
+func handleRightArrow(ctx context.Context, state *TUIState) {
 	if state.mode == ViewPods || state.mode == ViewDeployments {
 		state.selectedNamespace = getNextNamespace(ctx, state.lister, state.selectedNamespace)
 	}

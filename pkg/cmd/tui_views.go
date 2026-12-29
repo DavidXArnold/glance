@@ -24,7 +24,7 @@ import (
 func fetchViewData(
 	ctx context.Context,
 	k8sClient kubernetes.Interface,
-	state *LiveState,
+	state *TUIState,
 ) (header []string, data [][]string, metrics []ResourceMetrics, err error) {
 	if state.efficiencyActive() {
 		header, data, err = fetchEfficiencyData(ctx, state)
@@ -46,7 +46,7 @@ func fetchViewData(
 	return nil, nil, nil, nil
 }
 
-// rowSortKey holds the fields that the live view sort modes compare.
+// rowSortKey holds the fields that the TUI sort modes compare.
 type rowSortKey struct {
 	healthy  bool
 	name     string

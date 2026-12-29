@@ -16,7 +16,7 @@ import (
 )
 
 // efficiencyColumns returns the columns after the name, shared by the static
-// and live efficiency views. Pod rows have no pod count.
+// and TUI efficiency views. Pod rows have no pod count.
 func efficiencyColumns(by core.EfficiencyGroup) []string {
 	if by == core.GroupByPod {
 		return efficiencyResourceColumns

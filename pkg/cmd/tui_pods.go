@@ -32,7 +32,7 @@ type podRowData struct {
 func fetchPodData(
 	ctx context.Context,
 	namespace string,
-	state *LiveState,
+	state *TUIState,
 ) ([]string, [][]string, []ResourceMetrics, error) {
 	header := []string{
 		headerPod,
@@ -57,7 +57,7 @@ func fetchPodData(
 		log.Debugf("Failed to fetch pod metrics for namespace %q: %v", namespace, err)
 	}
 
-	// Shared row builder so that static and live views stay in sync.
+	// Shared row builder so that static and TUI views stay in sync.
 	podSummaries := podSummaryRows(pods, podMetrics)
 
 	state.totalPods = len(podSummaries)
@@ -105,8 +105,8 @@ func usagePercent(used, limit int64) float64 {
 	return float64(used) / float64(limit) * 100
 }
 
-// formatPodRow formats one pod's row and bar metrics for the live Pods view.
-func formatPodRow(ps *PodSummaryRow, state *LiveState) ([]string, ResourceMetrics) {
+// formatPodRow formats one pod's row and bar metrics for the TUI Pods view.
+func formatPodRow(ps *PodSummaryRow, state *TUIState) ([]string, ResourceMetrics) {
 	raw := state.showRawResources
 	row := []string{
 		ps.Name,

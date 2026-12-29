@@ -57,8 +57,8 @@ type ResourceMetrics struct {
 	NoUsage bool
 }
 
-// LiveState holds the state for the live TUI
-type LiveState struct {
+// TUIState holds the state of the TUI.
+type TUIState struct {
 	// lister serves nodes, pods and namespaces (informer cache or API).
 	lister clusterLister
 	// metrics serves node and pod metrics, refetched at most every 10s.

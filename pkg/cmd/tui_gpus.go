@@ -21,7 +21,7 @@ import (
 	glanceutil "gitlab.com/davidxarnold/glance/pkg/util"
 )
 
-// fetchGPUData builds the live GPU view: one row per GPU pool (model and
+// fetchGPUData builds the TUI GPU view: one row per GPU pool (model and
 // accelerator type), one per GPU node, and one per pending GPU pod, followed
 // by findings, separated by blank rows.
 func fetchGPUData(ctx context.Context, lister clusterLister) ([]string, [][]string, error) {

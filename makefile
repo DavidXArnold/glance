@@ -190,8 +190,8 @@ scale-up:
 scale-down:
 	hack/scale-test.sh down
 
-# Benchmarks for live mode's per-refresh cost (synthetic 1,000 nodes / 30,000 pods).
+# Benchmarks for the TUI's per-refresh cost (synthetic 1,000 nodes / 30,000 pods).
 bench:
-	go test ./pkg/cmd -run '^$$' -bench 'BenchmarkLive' -benchtime 10x
+	go test ./pkg/cmd -run '^$$' -bench 'BenchmarkTUI' -benchtime 10x
 
 .PHONY: test version build archive build-all archive-all checksums krew-plugin release krew-reset krew-validate clean scale-up scale-down bench

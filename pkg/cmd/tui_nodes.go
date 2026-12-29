@@ -49,7 +49,7 @@ type nodeRowData struct {
 }
 
 // buildNodeHeader constructs the table header based on toggle states.
-func buildNodeHeader(state *LiveState) []string {
+func buildNodeHeader(state *TUIState) []string {
 	header := []string{headerNode, headerStatus}
 
 	if state.showNodeVersion {
@@ -86,7 +86,7 @@ func buildNodeHeader(state *LiveState) []string {
 func processNodeRow(
 	node v1.Node,
 	stats *NodeStats,
-	state *LiveState,
+	state *TUIState,
 ) ([]string, ResourceMetrics, nodeRowData) {
 	// Get node status from conditions (for icons) but rely on aggregated
 	// NodeStats for resource values.
@@ -217,7 +217,7 @@ func processNodeRow(
 }
 
 // fetchCloudInfoForNodes fetches cloud provider info for all nodes with caching.
-func fetchCloudInfoForNodes(ctx context.Context, nodeData []nodeRowData, state *LiveState) {
+func fetchCloudInfoForNodes(ctx context.Context, nodeData []nodeRowData, state *TUIState) {
 	if !viper.GetBool("show-cloud-provider") || !state.showCloudInfo {
 		return
 	}
@@ -318,7 +318,7 @@ func fetchCloudInfoForNodes(ctx context.Context, nodeData []nodeRowData, state *
 
 func fetchNodeData(
 	ctx context.Context,
-	state *LiveState,
+	state *TUIState,
 ) ([]string, [][]string, []ResourceMetrics, error) {
 	header := buildNodeHeader(state)
 
@@ -416,7 +416,7 @@ func fetchNodeData(
 }
 
 // filterNodeData filters node data based on state filters.
-func filterNodeData(data []nodeRowData, state *LiveState) []nodeRowData {
+func filterNodeData(data []nodeRowData, state *TUIState) []nodeRowData {
 	if state.filterNodeGroup == "" && state.filterCapacityType == "" {
 		return data // No filtering needed
 	}

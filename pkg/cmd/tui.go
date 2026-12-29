@@ -41,8 +41,20 @@ const (
 	largeClusterThreshold = 100
 )
 
-// NewLiveCmd creates the live subcommand
-func NewLiveCmd(gc *GlanceConfig) *cobra.Command {
+const (
+	// tuiCommandName is the name of the TUI subcommand.
+	tuiCommandName = "tui"
+	// liveAlias is the TUI's former name, kept as an alias with the same
+	// flags until it is deprecated.
+	liveAlias = "live"
+	// liveRenamedNotice is printed when the TUI is started by its old name.
+	liveRenamedNotice = `Note: "kubectl glance live" is now "kubectl glance tui". ` +
+		`The live name still works, but it will be deprecated in a future release.`
+)
+
+// NewTUICmd creates the tui subcommand, which also answers to its former
+// name, live.
+func NewTUICmd(gc *GlanceConfig) *cobra.Command {
 	var refreshInterval int
 	var nodeLimit int
 	var podLimit int
@@ -51,9 +63,13 @@ func NewLiveCmd(gc *GlanceConfig) *cobra.Command {
 	var watchCache bool
 
 	cmd := &cobra.Command{
-		Use:   "live",
-		Short: "Display live resource monitoring with interactive TUI",
-		Long: `Display a live, continuously updating terminal UI showing Kubernetes resource allocation and usage.
+		Use:     tuiCommandName,
+		Aliases: []string{liveAlias},
+		Short:   "Display live resource usage in an interactive terminal UI",
+		Long: `Display a continuously updating terminal UI (TUI) showing Kubernetes resource allocation and usage.
+
+This command used to be called "live". "kubectl glance live" still works, with
+the same flags, but the live name will be deprecated in a future release.
 
 View modes:
   - Nodes (default): Shows node capacity, allocation, and usage
@@ -82,6 +98,10 @@ Controls will be displayed at the bottom of the screen.`,
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if cmd.CalledAs() == liveAlias {
+				fmt.Fprintln(cmd.ErrOrStderr(), liveRenamedNotice)
+			}
+
 			// Resolve REST config here to ensure flags are respected
 			rc, err := gc.configFlags.ToRESTConfig()
 			if err != nil {
@@ -114,10 +134,10 @@ Controls will be displayed at the bottom of the screen.`,
 				namespace = ""
 			}
 			// Respect the kubeconfig context's namespace (or -n), like kubectl;
-			// press ←→ in live mode to cycle namespaces, or "n" for the
+			// press ←→ in the TUI to cycle namespaces, or "n" for the
 			// namespaces view.
 
-			return runLive(cmd.Context(), k8sClient, gc, time.Duration(refreshInterval)*time.Second,
+			return runTUI(cmd.Context(), k8sClient, gc, time.Duration(refreshInterval)*time.Second,
 				nodeLimit, podLimit, maxConcurrent, sortMode, namespace, watchCache)
 		},
 	}
@@ -138,7 +158,7 @@ Controls will be displayed at the bottom of the screen.`,
 	return cmd
 }
 
-func runLive(
+func runTUI(
 	ctx context.Context,
 	k8sClient kubernetes.Interface,
 	gc *GlanceConfig,
@@ -148,7 +168,7 @@ func runLive(
 	initialNamespace string,
 	useWatchCache bool,
 ) error {
-	// Ensure configuration is initialized so that live view honors
+	// Ensure configuration is initialized so that the TUI honors
 	// settings from ~/.glance/config (e.g., show-node-version, show-node-age,
 	// show-node-group) even if cobra.OnInitialize did not run for some
 	// reason in this execution path.
@@ -189,7 +209,7 @@ func runLive(
 	}
 	defer ui.Close()
 
-	state := &LiveState{
+	state := &TUIState{
 		lister:                 lister,
 		metrics:                newMetricsCache(metricsClient, defaultMetricsMinInterval),
 		mode:                   ViewNodes,
@@ -295,7 +315,7 @@ func runLive(
 // very large cluster can take a while; past this, fall back to listing.
 const watchCacheSyncTimeout = 2 * time.Minute
 
-// startWatchCache starts an informer cache for live mode. It uses a client
+// startWatchCache starts an informer cache for the TUI. It uses a client
 // without --request-timeout, which would otherwise cut every watch short.
 func startWatchCache(ctx context.Context, gc *GlanceConfig) (*WatchCache, error) {
 	cfg := rest.CopyConfig(gc.restConfig)

@@ -29,7 +29,7 @@ const (
 
 // updateModalDisplay updates only the modal without fetching data from Kubernetes.
 // This is much faster than updateDisplay and should be used when the modal is open.
-func updateModalDisplay(state *LiveState) {
+func updateModalDisplay(state *TUIState) {
 	if !state.showSettingsModal {
 		return
 	}
@@ -48,7 +48,7 @@ func updateModalDisplay(state *LiveState) {
 }
 
 // initPendingState copies current settings to pending state when modal opens.
-func initPendingState(state *LiveState) {
+func initPendingState(state *TUIState) {
 	state.pendingShowBars = state.showBars
 	state.pendingShowPercentages = state.showPercentages
 	state.pendingCompactMode = state.compactMode
@@ -66,7 +66,7 @@ func initPendingState(state *LiveState) {
 }
 
 // applyPendingState copies pending settings to current state and saves.
-func applyPendingState(state *LiveState) {
+func applyPendingState(state *TUIState) {
 	state.showBars = state.pendingShowBars
 	state.showPercentages = state.pendingShowPercentages
 	state.compactMode = state.pendingCompactMode
@@ -88,7 +88,7 @@ func applyPendingState(state *LiveState) {
 }
 
 // saveAllSettings saves all settings to viper configuration.
-func saveAllSettings(state *LiveState) {
+func saveAllSettings(state *TUIState) {
 	viper.Set("show-bars", state.showBars)
 	viper.Set("show-percentages", state.showPercentages)
 	viper.Set("compact-mode", state.compactMode)
@@ -133,7 +133,7 @@ func isSelectableSettingsRow(row []string) bool {
 
 // updateModalScroll adjusts the scroll offset so the selected row stays
 // visible. Offsets index the rows after the pinned header (allRows[1:]).
-func updateModalScroll(state *LiveState, allRows [][]string, visibleRows int) {
+func updateModalScroll(state *TUIState, allRows [][]string, visibleRows int) {
 	dataRows := len(allRows) - 1
 	selected := state.modalSelectedRow - 1
 	if selected < state.modalScrollOffset {
@@ -162,7 +162,7 @@ func updateModalScroll(state *LiveState, allRows [][]string, visibleRows int) {
 }
 
 // buildSettingsRows creates the table rows for the settings modal.
-func buildSettingsRows(state *LiveState) [][]string {
+func buildSettingsRows(state *TUIState) [][]string {
 	rows := [][]string{
 		{"Category", "Setting", "Value"},
 		{},
@@ -224,7 +224,7 @@ func filterValue(s string) string {
 }
 
 // createSettingsModal creates the settings modal table widget.
-func createSettingsModal(state *LiveState, termWidth, termHeight int) *widgets.Table {
+func createSettingsModal(state *TUIState, termWidth, termHeight int) *widgets.Table {
 	table := widgets.NewTable()
 
 	// Styling
@@ -312,7 +312,7 @@ func createConfirmDialog(termWidth, termHeight int) *widgets.Paragraph {
 }
 
 // handleModalEvent processes keyboard events when settings modal is open.
-func handleModalEvent(e ui.Event, state *LiveState) {
+func handleModalEvent(e ui.Event, state *TUIState) {
 	_, termHeight := ui.TerminalDimensions()
 	allRows := buildSettingsRows(state)
 	totalRows := len(allRows)
@@ -379,7 +379,7 @@ func handleModalEvent(e ui.Event, state *LiveState) {
 }
 
 // toggleModalSetting toggles a setting in the modal based on the selected row.
-func toggleModalSetting(state *LiveState, row []string) {
+func toggleModalSetting(state *TUIState, row []string) {
 	if len(row) < 2 || row[1] == "" {
 		return
 	}
@@ -429,7 +429,7 @@ func toggleModalSetting(state *LiveState, row []string) {
 }
 
 // adjustModalLimit adjusts node or pod limit in the modal.
-func adjustModalLimit(state *LiveState, row []string, delta int) {
+func adjustModalLimit(state *TUIState, row []string, delta int) {
 	if len(row) < 2 {
 		return
 	}
@@ -457,7 +457,7 @@ func adjustModalLimit(state *LiveState, row []string, delta int) {
 }
 
 // handleConfirmEvent processes keyboard events for the confirmation dialog.
-func handleConfirmEvent(e ui.Event, state *LiveState) {
+func handleConfirmEvent(e ui.Event, state *TUIState) {
 	switch e.ID {
 	case "y", "Y":
 		// Discard changes and close modal

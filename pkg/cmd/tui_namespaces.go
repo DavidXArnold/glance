@@ -35,7 +35,7 @@ type nsRowData struct {
 
 func fetchNamespaceData(
 	ctx context.Context,
-	state *LiveState,
+	state *TUIState,
 ) ([]string, [][]string, []ResourceMetrics, error) {
 	header := []string{
 		headerNamespace,
@@ -146,7 +146,7 @@ func processNamespacePods(
 	nsName string,
 	pods []*v1.Pod,
 	metricsByPod map[string]*metricsV1beta1api.PodMetrics,
-	state *LiveState,
+	state *TUIState,
 ) nsRowData {
 	cpuReq := resource.NewMilliQuantity(0, resource.DecimalSI)
 	cpuLimit := resource.NewMilliQuantity(0, resource.DecimalSI)

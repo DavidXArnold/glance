@@ -32,7 +32,7 @@ const (
 	thresholdCritical = 100.0
 )
 
-func updateDisplay(ctx context.Context, k8sClient kubernetes.Interface, state *LiveState) error {
+func updateDisplay(ctx context.Context, k8sClient kubernetes.Interface, state *TUIState) error {
 	termWidth, termHeight := ui.TerminalDimensions()
 
 	header, data, metrics, err := fetchViewData(ctx, k8sClient, state)

@@ -77,7 +77,7 @@ func formatResourceRatioFromStrings(usedStr, totalStr string, isMemory, showRaw 
 	if err != nil {
 		return fmt.Sprintf("%s / %s", usedStr, totalStr)
 	}
-	// Call the function from live.go
+	// The TUI formats ratios the same way.
 	return formatResourceRatio(&used, &total, isMemory, showRaw)
 }
 

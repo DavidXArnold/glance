@@ -22,18 +22,18 @@ import (
 	metricsv1beta1 "k8s.io/metrics/pkg/apis/metrics/v1beta1"
 )
 
-// supportsEfficiency reports whether a live view can show efficiency.
+// supportsEfficiency reports whether a TUI view can show efficiency.
 func supportsEfficiency(mode ViewMode) bool {
 	return mode == ViewNamespaces || mode == ViewPods || mode == ViewDeployments
 }
 
-// efficiencyActive reports whether the live view is showing efficiency.
-func (s *LiveState) efficiencyActive() bool {
+// efficiencyActive reports whether the TUI is showing efficiency.
+func (s *TUIState) efficiencyActive() bool {
 	return s.showEfficiency && supportsEfficiency(s.mode)
 }
 
-// fetchEfficiencyData builds the live efficiency rows for the current view.
-func fetchEfficiencyData(ctx context.Context, state *LiveState) ([]string, [][]string, error) {
+// fetchEfficiencyData builds the TUI efficiency rows for the current view.
+func fetchEfficiencyData(ctx context.Context, state *TUIState) ([]string, [][]string, error) {
 	namespace, group, name := state.selectedNamespace, core.GroupByPod, headerPod
 	switch state.mode {
 	case ViewNamespaces:
@@ -54,7 +54,7 @@ func fetchEfficiencyData(ctx context.Context, state *LiveState) ([]string, [][]s
 	}
 
 	report := core.BuildEfficiencyReport(pods, podMetrics, group)
-	report.Sort(liveEfficiencySort(state.sortMode))
+	report.Sort(tuiEfficiencySort(state.sortMode))
 
 	rows := make([][]string, 0, len(report.Rows))
 	names := make([]string, 0, len(report.Rows))
@@ -86,8 +86,8 @@ func fetchEfficiencyData(ctx context.Context, state *LiveState) ([]string, [][]s
 	return append([]string{name}, efficiencyColumns(group)...), rows, nil
 }
 
-// liveEfficiencySort maps live sort modes onto efficiency sort orders.
-func liveEfficiencySort(mode SortMode) core.EfficiencySort {
+// tuiEfficiencySort maps TUI sort modes onto efficiency sort orders.
+func tuiEfficiencySort(mode SortMode) core.EfficiencySort {
 	switch mode {
 	case SortByName:
 		return core.EfficiencySortName
@@ -100,7 +100,7 @@ func liveEfficiencySort(mode SortMode) core.EfficiencySort {
 	}
 }
 
-// efficiencyColumnWidths sizes the live efficiency table so that the name and
+// efficiencyColumnWidths sizes the TUI efficiency table so that the name and
 // findings get the room the short numeric columns do not need. It returns nil
 // (equal widths) when the terminal is too narrow.
 func efficiencyColumnWidths(width, columns int) []int {

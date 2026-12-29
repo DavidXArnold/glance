@@ -15,15 +15,15 @@ A kubectl plugin for viewing Kubernetes cluster resource allocation, utilization
 ## Features
 
 - 📊 **Multiple Output Formats** - Text, Pretty tables, JSON, Dashboard, Pie charts, and more
-- 🔄 **Live Monitoring** - Real-time TUI with auto-refresh for continuous observation
+- 🔄 **Live Monitoring** - Real-time TUI (`kubectl glance tui`) with auto-refresh for continuous observation
 - 🎯 **Multiple View Modes** - Nodes (default), Namespaces with navigation, Pods, Deployments, and GPUs
 - 📈 **Resource Metrics** - CPU and memory requests, limits, and actual usage with ratio formatting
 - ⚖️ **Resource Efficiency** - Usage compared with requests per workload, pod, or namespace, flagging over- and under-provisioned ones
 - 🎮 **GPU & Accelerator Support** - NVIDIA (including MIG and shared GPUs), AMD, Intel, AWS Neuron, Gaudi, and TPU resources with per-type counts, GPU model detection, and `--show-gpu` auto-detection
-- ☁️ **Cloud Provider Integration** - Optional AWS/GCP node metadata columns, enabled explicitly via flags or live view toggles
+- ☁️ **Cloud Provider Integration** - Optional AWS/GCP node metadata columns, enabled explicitly via flags or TUI toggles
 - 🔍 **Flexible Filtering** - Label and field selectors for targeted views
 - 📏 **Value Display Options** - Human-readable ratios or raw Kubernetes resource values
-- 🛠️ **Performance Optimizations** - Live mode watches nodes and pods instead of re-listing them, polls metrics at most every 10s, and static views list once
+- 🛠️ **Performance Optimizations** - The TUI watches nodes and pods instead of re-listing them, polls metrics at most every 10s, and static views list once
 
 
 ## Table of Contents
@@ -37,7 +37,7 @@ A kubectl plugin for viewing Kubernetes cluster resource allocation, utilization
   - [Static View](#static-view)
   - [GPUs and other accelerators](#gpus-and-other-accelerators)
   - [Resource efficiency](#resource-efficiency)
-  - [Live View](#live-view)
+  - [TUI](#tui)
 - [Output Formats](#output-formats-1)
 - [Filtering and Selection](#filtering-and-selection)
 - [Cloud Provider Integration](#cloud-provider-integration)
@@ -84,14 +84,14 @@ cp target/kubectl-glance /usr/local/bin/
 # View cluster resources (pretty output is now the default)
 kubectl glance
 
-# Start live monitoring with interactive TUI
-kubectl glance live
+# Start live monitoring in the interactive TUI (formerly "kubectl glance live")
+kubectl glance tui
 
 # View with simple text output (no colors)
 kubectl glance -o txt
 
 # Monitor specific namespace pods in real-time
-kubectl glance live  # then press 'p' and use ←→ to navigate namespaces
+kubectl glance tui  # then press 'p' and use ←→ to navigate namespaces
 ```
 
 
@@ -107,7 +107,7 @@ kubectl glance
 ```
 
 In addition to the top-level node view, there are dedicated static commands for
-pods and deployments that mirror the live views but run once and exit:
+pods and deployments that mirror the TUI's views but run once and exit:
 
 ```shell
 # Static pods view (uses your kubeconfig context's namespace, like kubectl)
@@ -300,7 +300,7 @@ overhead are included.
 #### Finding wasted GPUs
 
 `kubectl glance gpus` (aliases `gpu`, `accelerators`) shows where GPUs are
-allocated and where they are wasted. Press `G` in live mode for the same view.
+allocated and where they are wasted. Press `G` in the TUI for the same view.
 
 ```shell
 kubectl glance gpus                  # pools, GPU nodes, pending GPU pods, findings
@@ -338,7 +338,7 @@ down by model and resource type.
 ### Resource efficiency
 
 `kubectl glance efficiency` (alias `eff`) compares what workloads use with what
-they request, the most unused CPU first. Press `e` in live mode's Namespaces,
+they request, the most unused CPU first. Press `e` in the TUI's Namespaces,
 Pods, or Deployments view for the same comparison.
 
 ```shell
@@ -376,13 +376,17 @@ findings as places to look, and check peak usage before lowering a request. Pods
 without metrics yet, such as pending ones, are counted but not compared; finished
 pods are skipped.
 
-### Live View
+### TUI
 
-**`kubectl glance live`** provides a continuously updating TUI (Terminal User Interface) for real-time cluster monitoring, similar to `kubectl top` but with much richer information and multiple view modes.
+**`kubectl glance tui`** provides a continuously updating TUI (Terminal User Interface) for real-time cluster monitoring, similar to `kubectl top` but with much richer information and multiple view modes.
 
 ```shell
-kubectl glance live
+kubectl glance tui
 ```
+
+> **Formerly `kubectl glance live`.** `live` still works, with the same flags, and
+> prints a one-line reminder that the command is now `tui`. The `live` name will be
+> deprecated in a future release.
 
 **Features:**
 - 🔄 Auto-refresh every 2 seconds (configurable)
@@ -421,10 +425,10 @@ You can configure sort order via both flags and keys:
 
 ```shell
 # CLI flag (applies at startup)
-kubectl glance live --sort-by=status   # or: name|cpu|memory
+kubectl glance tui --sort-by=status   # or: name|cpu|memory
 ```
 
-At runtime in live view, use keys `1`–`4` to switch sort mode:
+At runtime in the TUI, use keys `1`–`4` to switch sort mode:
 - `1` – Status
 - `2` – Name
 - `3` – CPU
@@ -457,7 +461,7 @@ At runtime in live view, use keys `1`–`4` to switch sort mode:
 | `↑↓` | Select namespace (in Namespaces view) |
 | `Enter` | View pods for selected namespace (in Namespaces view) |
 | `←→` | Navigate namespaces (in Pods/Deployments view) |
-| `q` | Quit live view |
+| `q` | Quit the TUI |
 
 #### Display Features
 
@@ -478,41 +482,41 @@ At runtime in live view, use keys `1`–`4` to switch sort mode:
 - Hides detailed help text to maximize data display area
 - Useful for smaller terminals or when focused on metrics
 
-#### Live View Examples
+#### TUI Examples
 
 ```shell
-# Start live view with default settings
-kubectl glance live
+# Start the TUI with default settings
+kubectl glance tui
 
 # Custom refresh interval (5 seconds)
-kubectl glance live -r 5
-kubectl glance live --refresh 10
+kubectl glance tui -r 5
+kubectl glance tui --refresh 10
 
 # Workflow examples:
 # 1. Start in namespaces view, toggle bars and percentages
-kubectl glance live
+kubectl glance tui
 # Press 'b' to see progress bars
 # Press '%' to add percentages to bars
 
 # 2. Monitor specific namespace pods
-kubectl glance live
+kubectl glance tui
 # Press 'p' to switch to pods view
 # Use ←→ to navigate to your namespace
 
 # 3. Compact mode for smaller terminals
-kubectl glance live
+kubectl glance tui
 # Press 'c' to enable compact mode
 # Press 'b' to hide bars if needed
 
 # 4. Node monitoring with visual feedback
-kubectl glance live
+kubectl glance tui
 # Press 'o' for nodes view
 # Progress bars show capacity utilization
 ```
 
 #### Screen Layout
 
-The live view has four parts, top to bottom:
+The TUI has four parts, top to bottom:
 
 1. **Summary bar**: context, cluster/provider, node and pod counts, and the
    current namespace (Pods and Deployments views).
@@ -522,7 +526,7 @@ The live view has four parts, top to bottom:
    nodes/pods are shown when a limit applies (e.g. `Viewing Nodes: 20/150`).
 4. **Menu**: view keys, toggles, and sort keys.
 
-**Color Indicators** (live progress bars):
+**Color Indicators** (TUI progress bars):
 - 🟢 Green: < 50% utilization
 - 🟡 Yellow: 50-90% utilization
 - 🔴 Red: > 90% utilization
@@ -844,7 +848,9 @@ The pods STATUS column shows the effective state the way `kubectl get pods` does
 `CrashLoopBackOff`, `ImagePullBackOff`, `OOMKilled`, `Terminating`, `Init:1/2`,
 `Completed`, and so on, rather than just the pod phase.
 
-### Live View Flags
+### TUI Flags
+
+`kubectl glance live` takes the same flags.
 
 | Flag | Short | Default | Description |
 |------|-------|---------|-------------|
@@ -859,7 +865,7 @@ The pods STATUS column shows the effective state the way `kubectl get pods` does
 **Notes:**
 - `--node-limit` and `--pod-limit` keep the table readable on large clusters (>100 nodes); they do not reduce API load
 - Usage metrics are fetched at most every 10 seconds (metrics-server itself refreshes every 15 seconds by default)
-- Sort mode can be changed dynamically in live view using keys `1`–`4`
+- Sort mode can be changed dynamically in the TUI using keys `1`–`4`
 - Namespace can be changed interactively using Left/Right arrow keys
 
 ## Configuration
@@ -881,7 +887,7 @@ kubectl glance
 
 ### Config File
 
-Create `~/.glance/config` for persistent configuration (YAML format). This file is loaded automatically unless you point at another file with `--config <path>`. If it does not exist, Glance will create it on first write (for example, when you toggle live view settings).
+Create `~/.glance/config` for persistent configuration (YAML format). This file is loaded automatically unless you point at another file with `--config <path>`. If it does not exist, Glance will create it on first write (for example, when you toggle TUI settings).
 
 ```yaml
 selector: "environment=production"
@@ -892,12 +898,12 @@ show-cloud-provider: true
 show-raw: false  # raw Kubernetes values (same as --raw/--exact)
 log-level: warn  # trace, debug, info, warn, error, fatal
 
-# Cloud info caching (live mode only)
+# Cloud info caching (TUI only)
 cloud-cache-ttl: 5m      # TTL for cloud provider info cache (default: 5m)
 cloud-cache-disk: false  # Persist cache to ~/.glance/cloud-cache.json (default: false)
 
-# Column visibility (live mode and static view)
-# For live mode, these are persisted when toggled with w/v/a/g keys.
+# Column visibility (TUI and static view)
+# In the TUI, these are persisted when toggled with w/v/a/g keys.
 # For static view (top-level kubectl glance), these control which
 # columns are rendered when set explicitly. Flags override config.
 #   - show-node-version: when unset, VERSION is shown by default; when
@@ -943,7 +949,7 @@ Log files are only created for `trace`, `debug`, or `info` levels.
 kubectl glance -o pretty
 
 # Monitor production namespace in real-time
-kubectl glance live
+kubectl glance tui
 # Press 'p' for pods, then navigate to production namespace
 
 # Check specific application resources
@@ -954,7 +960,7 @@ kubectl glance -o json > cluster-report-$(date +%Y%m%d).json
 
 
 # Monitor cluster during deployment
-kubectl glance live -r 1  # 1-second refresh
+kubectl glance tui -r 1  # 1-second refresh
 
 # Check nodes with cloud info
 kubectl glance -c --field-selector metadata.name=node-1
@@ -1018,7 +1024,7 @@ kubectl glance pods -A -o wide --no-headers | awk '$(NF-1) == "<none>" {print $1
 - **Metrics Server**: provides the usage columns. Without it, the node view (`kubectl glance`)
   prints a warning and shows requests, limits and capacity with usage as `n/a`
   (pass `--require-metrics` to fail instead). `kubectl glance gpus`, `pods`, and `deployments`
-  also work without it, as does live mode (usage shows as `n/a`; in `-o json`, pod usage is 0).
+  also work without it, as does the TUI (usage shows as `n/a`; in `-o json`, pod usage is 0).
   `kubectl glance efficiency` requires it.
   - Install: `kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml`
   - Or see the Kubernetes [metrics-server project] or your cloud provider's documentation for managed metrics add-ons
@@ -1027,7 +1033,7 @@ kubectl glance pods -A -o wide --no-headers | awk '$(NF-1) == "<none>" {print $1
 
 - **kubectl**: 1.12 or higher
 - **Go**: 1.26 or higher (for building from source)
-- **Terminal**: Supports ANSI colors (for pretty output and live view)
+- **Terminal**: Supports ANSI colors (for pretty output and the TUI)
 
 ### Permissions
 
@@ -1041,7 +1047,7 @@ metadata:
 rules:
 - apiGroups: [""]
   resources: ["nodes", "pods", "namespaces"]
-  verbs: ["get", "list", "watch"]  # watch: live mode's cache; without it, live lists every refresh
+  verbs: ["get", "list", "watch"]  # watch: the TUI's cache; without it, the TUI lists every refresh
 - apiGroups: ["apps"]
   resources: ["deployments"]
   verbs: ["get", "list"]
@@ -1052,9 +1058,9 @@ rules:
 
 ## Performance and Scaling
 
-### How live mode stays cheap on large clusters
+### How the TUI stays cheap on large clusters
 
-- **Watch cache** (`--watch-cache`, on by default): live mode lists nodes, pods and
+- **Watch cache** (`--watch-cache`, on by default): the TUI lists nodes, pods and
   namespaces once at startup ("Syncing nodes, pods and namespaces...") and then follows
   changes over watches. Before v0.4.3 every refresh (every 2 seconds by default) re-listed
   every pod in the cluster. Cached objects drop fields glance never reads (managed fields,
@@ -1073,7 +1079,7 @@ rules:
   version rather than every refresh, and the Pods view formats only the rows it displays.
 
 Measured with `make scale-up NODES=1000 PODS_PER_NODE=20` (KWOK on k3s; 1,000 nodes,
-18,200 pods), live Nodes view, 60 seconds at the default 2-second refresh:
+18,200 pods), the TUI's Nodes view, 60 seconds at the default 2-second refresh:
 
 | | v0.4.2 | v0.4.3 |
 |---|---|---|
@@ -1103,7 +1109,7 @@ working hours later.
 ```shell
 colima start -p glance-scale --kubernetes --memory 8 --disk 40   # throwaway cluster
 make scale-up NODES=1000 PODS_PER_NODE=20   # ~18k pods
-kubectl glance live
+kubectl glance tui
 colima delete -p glance-scale               # or "make scale-down" to keep the cluster
 make bench                                  # per-refresh benchmarks, no cluster needed
 ```
@@ -1122,17 +1128,17 @@ raise it with --node-limit or in the settings panel ([?]).
 
 ```shell
 # Increase display limits for larger terminals
-kubectl glance live --node-limit=50 --pod-limit=200
+kubectl glance tui --node-limit=50 --pod-limit=200
 
 # Re-list on every refresh instead of watching (e.g. to compare, or behind
 # proxies that break long-lived watch connections)
-kubectl glance live --watch-cache=false
+kubectl glance tui --watch-cache=false
 
 # Sort by specific criteria to focus on problem areas
-kubectl glance live --sort-by=cpu  # Show highest CPU usage first
+kubectl glance tui --sort-by=cpu  # Show highest CPU usage first
 ```
 
-In live view, the summary/status bars will show how many nodes/pods are being displayed
+In the TUI, the summary/status bars will show how many nodes/pods are being displayed
 (e.g., "Viewing Nodes: 20/150") so it’s clear when limits are applied on large clusters.
 
 ## Development
@@ -1166,12 +1172,14 @@ glance/
 │   │   ├── glance.go   # Root command and static node view
 │   │   ├── pods.go     # Static pods and deployments commands
 │   │   ├── gpus.go     # Static gpus command and GPU report rendering
-│   │   ├── efficiency.go  # Efficiency command and live efficiency rows
-│   │   ├── live.go     # Live TUI implementation
-│   │   ├── stats.go    # Shared pod/deployment aggregation (static + live)
+│   │   ├── efficiency.go  # Efficiency command and report rendering
+│   │   ├── tui.go      # TUI command (also answers to "live"), setup and event loop
+│   │   ├── tui_*.go    # TUI state, keys, drawing, settings panel, and one file per view
+│   │   ├── stats.go    # Shared pod/deployment aggregation (static + TUI)
 │   │   ├── render.go   # Output formatting
-│   │   ├── watch.go    # clusterLister: informer cache (live mode) and direct API lister
-│   │   ├── metrics_cache.go  # Live mode metrics, fetched at most every 10s
+│   │   ├── format.go   # CPU and memory formatting shared by the static views and the TUI
+│   │   ├── watch.go    # clusterLister: informer cache (TUI) and direct API lister
+│   │   ├── metrics_cache.go  # TUI metrics, fetched at most every 10s
 │   │   ├── podstatus.go      # kubectl-style pod STATUS
 │   │   └── types.go    # Thin aliases over core types, shared constants
 │   ├── core/           # Core domain types and aggregation (UI-agnostic)
@@ -1202,7 +1210,7 @@ go test ./...
 go test -cover ./...
 
 # Run specific test
-go test ./pkg/cmd -run TestLive
+go test ./pkg/cmd -run TUI
 ```
 
 ### Contributing

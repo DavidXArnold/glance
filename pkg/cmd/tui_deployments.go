@@ -31,7 +31,7 @@ func fetchDeploymentData(
 		"REPLICAS", "READY", "AVAILABLE",
 	}
 
-	// Use shared aggregation helper so that static and live deployment views stay in sync.
+	// Use shared aggregation helper so that static and TUI deployment views stay in sync.
 	deploySummaries, err := CollectDeploymentStats(ctx, k8sClient, namespace, nil, nil)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to list deployments: %w", err)

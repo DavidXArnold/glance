@@ -370,7 +370,7 @@ func NewGlanceCmd() *cobra.Command {
 	}
 
 	// Add subcommands
-	cmd.AddCommand(NewLiveCmd(gc))
+	cmd.AddCommand(NewTUICmd(gc))
 	cmd.AddCommand(NewPodsCmd(gc))
 	cmd.AddCommand(NewDeploymentsCmd(gc))
 	cmd.AddCommand(NewGPUsCmd(gc))

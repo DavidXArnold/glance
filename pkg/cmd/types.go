@@ -46,7 +46,7 @@ type (
 	Glance      = core.Glance
 )
 
-// Table column headers shared by the static and live renderers.
+// Table column headers shared by the static and TUI renderers.
 const (
 	headerNode           = "NODE"
 	headerNamespace      = "NAMESPACE"
@@ -87,7 +87,7 @@ const (
 	nodeStatusReady    = "Ready"
 	nodeStatusNotReady = "NotReady"
 
-	// Sort mode names, shared by --sort-by in live mode and the static views.
+	// Sort mode names, shared by --sort-by in the TUI and the static views.
 	sortByStatus = "status"
 	sortByName   = "name"
 	sortByCPU    = "cpu"

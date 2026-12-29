@@ -18,14 +18,15 @@ High-level layering (current state):
 - `pkg/core` – canonical domain types (`NodeStats`, `NodeMap`, `Totals`, `Snapshot`) and shared aggregation logic (`ComputeNodeSnapshot`) used by both static and live paths. Includes GPU resource constants (`ResourceNvidiaGPU`, `ResourceAMDGPU`), the `IsGPUResource()` helper, and GPU fields on `NodeStats`/`Totals`.
 - `pkg/cmd` – CLI wiring and mode-specific orchestration:
   - `glance.go` – static `kubectl glance` command, Kubernetes client interactions, and **now delegates node aggregation to `pkg/core`**.
-  - `live.go` – live TUI, which **also calls `pkg/core.ComputeNodeSnapshot` for node-level aggregation**, plus additional view-specific aggregation for namespaces/pods/deployments. GPU columns toggled via `[u]` key.
+  - `tui.go` and `tui_*.go` – the interactive TUI, `kubectl glance tui`. Its former name, `live`, is a cobra alias with the same flags; started that way it prints `liveRenamedNotice`, and the name is to be deprecated in a later release. `tui.go` holds the command, setup and event loop; `tui_state.go` the state (`TUIState`), view and sort modes; `tui_input.go` key handling; `tui_render.go` layout, summary bar and progress bars; `tui_settings.go` the settings panel; `tui_views.go` the view dispatcher and shared row sorting; and there is one file per view (`tui_nodes.go`, `tui_namespaces.go`, `tui_pods.go`, `tui_deployments.go`, `tui_gpus.go`, `tui_efficiency.go`). The nodes view **also calls `pkg/core.ComputeNodeSnapshot` for node-level aggregation**. GPU columns toggled via `[u]` key.
+  - `format.go` (CPU/memory formatting), `node_labels.go` (node group and capacity type from labels) and `kubeconfig.go` (context and cluster names) hold helpers shared by the static views and the TUI; keep such helpers out of the `tui_*.go` files.
   - `render.go` – output rendering (text, pretty, JSON, charts) consuming `core.Snapshot`/`core.NodeMap`/`core.Totals`. GPU columns in static node/pod/deployment views when `--show-gpu` is enabled.
   - `stats.go` – shared aggregation helpers (`CollectPodStats`, `CollectDeploymentStats`) used by both static and live paths. Scans containers for GPU extended resources via `core.IsGPUResource`.
   - `types.go` – compatibility type aliases that re-export `pkg/core` types for callers importing `pkg/cmd`.
-  - `watch.go` – `clusterLister` interface with two implementations: `WatchCache` (shared informers; used by live mode, strips unused fields, falls back to the API when a watch is forbidden) and `apiLister` (direct List calls; static commands and the `--watch-cache=false` fallback). Live view fetchers read nodes/pods/namespaces only through `state.lister`.
+  - `watch.go` – `clusterLister` interface with two implementations: `WatchCache` (shared informers; used by the TUI, strips unused fields, falls back to the API when a watch is forbidden) and `apiLister` (direct List calls; static commands and the `--watch-cache=false` fallback). TUI view fetchers read nodes/pods/namespaces only through `state.lister`.
   - `output.go` – `-o` parsing and validation (`parseOutputOptions`, run before contacting the cluster), the JSON/YAML writer, and the plain rows printed with `--no-headers`. Static renderers build `[]string` rows and hand them to `writeTable`. `--no-headers` is read from each command's flags, not viper, since several commands define it.
-  - `efficiency.go` – `kubectl glance efficiency` and the live `e` toggle; both render `core.BuildEfficiencyReport` (`pkg/core/efficiency.go`), which holds the thresholds and grouping.
-  - `metrics_cache.go` – `metricsCache`, which live mode uses to fetch node/pod metrics at most every 10s.
+  - `efficiency.go` – `kubectl glance efficiency`; it and the TUI's `e` toggle (`tui_efficiency.go`) both render `core.BuildEfficiencyReport` (`pkg/core/efficiency.go`), which holds the thresholds and grouping.
+  - `metrics_cache.go` – `metricsCache`, which the TUI uses to fetch node/pod metrics at most every 10s.
   - Contexts: `cmd/glance.go` runs the root command with a SIGINT/SIGTERM-cancelled context; use `cmd.Context()` in `RunE` and pass it down rather than `context.Background()`.
 - `pkg/util` – shared helpers.
 
@@ -58,7 +59,7 @@ glance/
 - `k8s.io/metrics` - Metrics API for resource usage
 - `github.com/spf13/cobra` - CLI framework
 - `github.com/jedib0t/go-pretty/v6` - Table rendering
-- `github.com/gizak/termui/v3` - Terminal UI for live mode
+- `github.com/gizak/termui/v3` - Terminal UI for `kubectl glance tui`
 - `github.com/sirupsen/logrus` - Logging
 - `cloud.google.com/go/container` - GCP integration
 - `github.com/aws/aws-sdk-go-v2` - AWS integration
@@ -104,7 +105,7 @@ make build-all      # Build for all platforms (darwin, linux, windows)
 - Run `make test` before committing
 - Use table-driven tests where appropriate
 - Mock Kubernetes clients for unit tests
-- Large-cluster performance: `make bench` (no cluster needed) and `make scale-up NODES=… PODS_PER_NODE=…` / `make scale-down` (KWOK in the current kube context, see `hack/scale-test.sh`). Only run it against a throwaway cluster: k3s's datastore does not shrink afterwards, and it has filled a dev VM's disk. Compare live mode before/after with the API server's `apiserver_request_total` LIST counts and the glance process's CPU/RSS.
+- Large-cluster performance: `make bench` (no cluster needed) and `make scale-up NODES=… PODS_PER_NODE=…` / `make scale-down` (KWOK in the current kube context, see `hack/scale-test.sh`). Only run it against a throwaway cluster: k3s's datastore does not shrink afterwards, and it has filled a dev VM's disk. Compare the TUI before/after with the API server's `apiserver_request_total` LIST counts and the glance process's CPU/RSS.
 
 ## Release Process
 
@@ -182,7 +183,7 @@ When releasing:
 5. Update README.md examples
 
 ### Adding a new CLI flag
-1. Add flag in `pkg/cmd/glance.go` `NewGlanceCmd()` function (or in the relevant subcommand file such as `pods.go` or `live.go`).
+1. Add flag in `pkg/cmd/glance.go` `NewGlanceCmd()` function (or in the relevant subcommand file such as `pods.go` or `tui.go`).
 2. Bind to viper if needed for config file support.
 3. Update help text and README.md.
 

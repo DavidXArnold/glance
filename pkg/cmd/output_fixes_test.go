@@ -146,7 +146,7 @@ func TestPodsWithoutMetricsShowUnknownUsage(t *testing.T) {
 
 	var all []ResourceMetrics
 	for i, want := range []string{"5m / 0", "n/a / 0", "0 / 0"} {
-		cells, m := formatPodRow(&rows[i], &LiveState{})
+		cells, m := formatPodRow(&rows[i], &TUIState{})
 		if cells[2] != want {
 			t.Errorf("%s: CPU usage = %q, want %q", rows[i].Name, cells[2], want)
 		}
@@ -157,11 +157,11 @@ func TestPodsWithoutMetricsShowUnknownUsage(t *testing.T) {
 		t.Errorf("summary counts %d pods, want 2", got)
 	}
 
-	noMetrics := processNamespacePods("ns", pods[1:], nil, &LiveState{})
+	noMetrics := processNamespacePods("ns", pods[1:], nil, &TUIState{})
 	if got := noMetrics.row[2]; got != "n/a / 0" {
 		t.Errorf("namespace without metrics: CPU usage = %q, want n/a", got)
 	}
-	empty := processNamespacePods("ns", nil, nil, &LiveState{})
+	empty := processNamespacePods("ns", nil, nil, &TUIState{})
 	if got := empty.row[2]; got != "0 / 0" {
 		t.Errorf("empty namespace: CPU usage = %q, want 0", got)
 	}
