@@ -72,3 +72,24 @@ const (
 	logFieldProviderID  = "provider_id"
 	logFieldInstanceKey = "instance_key"
 )
+
+// Status icons and labels, and sort mode names, shared by the static views
+// and the TUI.
+const (
+	// Status icons
+	statusReady    = "✓"
+	statusNotReady = "⊘"
+	statusRunning  = "●"
+	statusPending  = "○"
+	statusFailed   = "✗"
+
+	// Status text labels
+	nodeStatusReady    = "Ready"
+	nodeStatusNotReady = "NotReady"
+
+	// Sort mode names, shared by --sort-by in live mode and the static views.
+	sortByStatus = "status"
+	sortByName   = "name"
+	sortByCPU    = "cpu"
+	sortByMemory = "memory"
+)
