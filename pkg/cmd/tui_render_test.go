@@ -185,3 +185,44 @@ func TestSummaryBar(t *testing.T) {
 		t.Errorf("summary lacks the pod count: %q", summary.Text)
 	}
 }
+
+// BenchmarkTUIFrame measures building and drawing one frame of each view on
+// 1,000 nodes and 30,000 pods, from data fetched beforehand: what a refresh
+// costs on top of BenchmarkTUIRefresh. It draws into buffers as ui.Render
+// does, without writing to a terminal.
+func BenchmarkTUIFrame(b *testing.B) {
+	state := benchTUIState(b, 1000, 30)
+	state.termWidth, state.termHeight = 160, 40
+	ctx := context.Background()
+	client := fake.NewClientset()
+	for _, v := range []struct {
+		name       string
+		mode       ViewMode
+		efficiency bool
+		settings   bool
+	}{
+		{"nodes", ViewNodes, false, false},
+		{"namespaces", ViewNamespaces, false, false},
+		{"pods-all", ViewPods, false, false},
+		{"gpus", ViewGPUs, false, false},
+		{"pods-efficiency", ViewPods, true, false},
+		{"settings-panel", ViewPods, false, true},
+	} {
+		state.mode, state.showEfficiency, state.showSettingsModal = v.mode, v.efficiency, v.settings
+		if v.settings {
+			initPendingState(state)
+		}
+		header, data, metrics, err := fetchViewData(ctx, client, state)
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.Run(v.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				for _, d := range buildFrame(state, header, data, metrics) {
+					d.Draw(ui.NewBuffer(d.GetRect()))
+				}
+			}
+		})
+	}
+}

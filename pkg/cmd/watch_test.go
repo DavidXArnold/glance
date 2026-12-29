@@ -376,8 +376,9 @@ func benchTUIState(b *testing.B, numNodes, podsPerNode int) *TUIState {
 	}
 }
 
-// BenchmarkTUIRefresh measures one TUI refresh per view against a synced
-// cache of 1,000 nodes and 30,000 pods: the CPU glance spends per tick.
+// BenchmarkTUIRefresh measures fetching each view's data for one TUI refresh
+// against a synced cache of 1,000 nodes and 30,000 pods: the CPU glance spends
+// per tick before drawing (see BenchmarkTUIFrame).
 func BenchmarkTUIRefresh(b *testing.B) {
 	state := benchTUIState(b, 1000, 30)
 	ctx := context.Background()
@@ -389,6 +390,16 @@ func BenchmarkTUIRefresh(b *testing.B) {
 		{"namespaces", func() error { _, _, _, err := fetchNamespaceData(ctx, state); return err }},
 		{"pods-all", func() error { _, _, _, err := fetchPodData(ctx, "", state); return err }},
 		{"gpus", func() error { _, _, err := fetchGPUData(ctx, state.lister); return err }},
+		{"namespaces-efficiency", func() error {
+			state.mode, state.showEfficiency = ViewNamespaces, true
+			_, _, err := fetchEfficiencyData(ctx, state)
+			return err
+		}},
+		{"pods-efficiency", func() error {
+			state.mode, state.showEfficiency = ViewPods, true
+			_, _, err := fetchEfficiencyData(ctx, state)
+			return err
+		}},
 	}
 	for _, v := range views {
 		b.Run(v.name, func(b *testing.B) {

@@ -365,3 +365,94 @@ func TestFetchViewData(t *testing.T) {
 		t.Errorf("unknown mode fetched %q", header)
 	}
 }
+
+// apiCalls lists the requests a fake clientset recorded, as sorted
+// "verb resource" strings such as "list pods".
+func apiCalls(actions []k8stesting.Action) []string {
+	var calls []string
+	for _, a := range actions {
+		calls = append(calls, a.GetVerb()+" "+a.GetResource().Resource)
+	}
+	slices.Sort(calls)
+	return calls
+}
+
+// TestTUIRefreshAPICalls pins the API calls each view makes per refresh, on a
+// cluster of 20 nodes and 3 namespaces. With the watch cache only the
+// Deployments view calls the Kubernetes API. Without it (--watch-cache=false)
+// a refresh lists each kind of object once, never once per node or namespace.
+// Metrics are fetched once and then reused within the cache interval. These
+// numbers are what the TUI costs the API server on a large cluster: change
+// them on purpose, not to make the test pass.
+func TestTUIRefreshAPICalls(t *testing.T) {
+	ctx := context.Background()
+	client := fake.NewClientset(syntheticCluster(20, 5, 3)...)
+	cache := NewWatchCache(client)
+	if err := cache.Start(ctx, 30*time.Second); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(cache.Stop)
+
+	nodesAndPods := []string{"list nodes", "list pods"}
+	pods := []string{"list pods"}
+	views := []struct {
+		name       string
+		mode       ViewMode
+		efficiency bool
+		cached     []string // Kubernetes API calls per refresh with the watch cache
+		uncached   []string // and without it
+		metrics    []string // metrics API calls on the first refresh only
+	}{
+		{"nodes", ViewNodes, false, nil, nodesAndPods, []string{"list nodes"}},
+		{"namespaces", ViewNamespaces, false, nil, []string{"list namespaces", "list pods"}, pods},
+		{"pods", ViewPods, false, nil, pods, pods},
+		{"deployments", ViewDeployments, false, []string{"list deployments"}, []string{"list deployments"}, nil},
+		{"gpus", ViewGPUs, false, nil, nodesAndPods, nil},
+		{"namespace efficiency", ViewNamespaces, true, nil, pods, pods},
+		{"pod efficiency", ViewPods, true, nil, pods, pods},
+		{"deployment efficiency", ViewDeployments, true, nil, pods, pods},
+	}
+	for _, useCache := range []bool{true, false} {
+		var lister clusterLister = cache
+		if !useCache {
+			lister = apiLister{client: client}
+		}
+		for _, v := range views {
+			t.Run(v.name+map[bool]string{true: "/watch cache", false: "/no watch cache"}[useCache], func(t *testing.T) {
+				metricsClient := metricsfake.NewSimpleClientset()
+				state := &TUIState{
+					lister:         lister,
+					metrics:        newMetricsCache(metricsClient, defaultMetricsMinInterval),
+					maxConcurrent:  defaultMaxConcurrent,
+					nodeLimit:      defaultNodeLimit,
+					podLimit:       defaultPodLimit,
+					sortMode:       SortByStatus,
+					showBars:       true,
+					mode:           v.mode,
+					showEfficiency: v.efficiency,
+				}
+				wantKube := v.uncached
+				if useCache {
+					wantKube = v.cached
+				}
+				for refresh := 1; refresh <= 2; refresh++ {
+					client.ClearActions()
+					metricsClient.ClearActions()
+					if _, _, _, err := fetchViewData(ctx, client, state); err != nil {
+						t.Fatalf("refresh %d: %v", refresh, err)
+					}
+					if got := apiCalls(client.Actions()); !slices.Equal(got, wantKube) {
+						t.Errorf("refresh %d: Kubernetes API calls = %q, want %q", refresh, got, wantKube)
+					}
+					wantMetrics := v.metrics
+					if refresh > 1 {
+						wantMetrics = nil
+					}
+					if got := apiCalls(metricsClient.Actions()); !slices.Equal(got, wantMetrics) {
+						t.Errorf("refresh %d: metrics API calls = %q, want %q", refresh, got, wantMetrics)
+					}
+				}
+			})
+		}
+	}
+}

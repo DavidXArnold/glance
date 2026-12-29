@@ -1114,6 +1114,10 @@ colima delete -p glance-scale               # or "make scale-down" to keep the c
 make bench                                  # per-refresh benchmarks, no cluster needed
 ```
 
+`make bench` times fetching and drawing each TUI view for a synthetic cluster of 1,000
+nodes and 30,000 pods. `make test` includes `TestTUIRefreshAPICalls`, which fails if the
+API calls a view makes per refresh change.
+
 ### Large Cluster Detection
 
 Glance automatically detects large clusters (>100 nodes) and warns about performance considerations:

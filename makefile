@@ -190,7 +190,8 @@ scale-up:
 scale-down:
 	hack/scale-test.sh down
 
-# Benchmarks for the TUI's per-refresh cost (synthetic 1,000 nodes / 30,000 pods).
+# Benchmarks for the TUI's per-refresh cost, fetching (BenchmarkTUIRefresh) and
+# drawing (BenchmarkTUIFrame) each view (synthetic 1,000 nodes / 30,000 pods).
 bench:
 	go test ./pkg/cmd -run '^$$' -bench 'BenchmarkTUI' -benchtime 10x
 

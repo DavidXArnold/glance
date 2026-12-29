@@ -106,6 +106,7 @@ make build-all      # Build for all platforms (darwin, linux, windows)
 - Use table-driven tests where appropriate
 - Mock Kubernetes clients for unit tests
 - Large-cluster performance: `make bench` (no cluster needed) and `make scale-up NODES=… PODS_PER_NODE=…` / `make scale-down` (KWOK in the current kube context, see `hack/scale-test.sh`). Only run it against a throwaway cluster: k3s's datastore does not shrink afterwards, and it has filled a dev VM's disk. Compare the TUI before/after with the API server's `apiserver_request_total` LIST counts and the glance process's CPU/RSS.
+- `make bench` times fetching (`BenchmarkTUIRefresh`) and drawing (`BenchmarkTUIFrame`) each TUI view; compare a change against `main` with benchstat (`-count 6` or more, runs alternated). `TestTUIRefreshAPICalls` pins the API calls each view makes per refresh, with and without the watch cache: if a change alters them, update the table on purpose and say why in the MR.
 
 ## Release Process
 
