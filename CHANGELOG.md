@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-29
+
 ### Added
 - `-o yaml` for every static view (the node view, `pods`, `deployments`, `gpus`, and `efficiency`), with the same field names as `-o json` (#45).
 - `-o wide` shows every optional column without separate flags. For nodes it adds VERSION, AGE, GROUP, the GPU columns, and PROVIDER, REGION, INSTANCE TYPE and CAPACITY, read from the node's provider ID and labels rather than a cloud API. For pods it adds the GPU column, QOS, NODE and AGE, and for deployments the GPU column and AGE (#45).
@@ -27,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Closing the TUI's settings panel, by saving with `s`, with `Esc`, or by confirming a discard, redraws the screen at once. The panel stayed on screen, and saved settings did not show, until the next refresh (#43).
 - Resizing the terminal while the settings panel is open redraws the whole screen at the new size, not just the panel (#43).
 - TUI rows no longer keep a color or the selection highlight from the previous layout: after toggling progress bars in the Namespaces view, for example, a bar row could stay highlighted next to the selected namespace (#43).
+
+### Security
+- Updated `golang.org/x/net` to v0.65.0 and `golang.org/x/crypto` to v0.62.0, along with the other `golang.org/x` modules they require. glance doesn't use the code behind the old versions' advisories (GO-2026-6860, GO-2026-6866, GO-2026-5932), but vulnerability scanners that read the module versions recorded in the binary reported them.
+- Building from source now uses Go 1.26.12 or later when Go is allowed to switch toolchains (the default), which brings the `net/http` and `mime/multipart` fixes in Go 1.26.11 and 1.26.12 (GO-2026-6859, GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051, GO-2026-7052). Release binaries were already built with Go 1.26.12.
 
 ## [0.5.1] - 2026-12-11
 
@@ -372,7 +378,8 @@ Tagged `v0.2.5`; the binary reports version 0.2.4 because `version/version.go` w
 - **Fixed**: Bug fixes
 - **Security**: Security fixes
 
-[Unreleased]: https://gitlab.com/davidxarnold/glance/-/compare/v0.5.1...main
+[Unreleased]: https://gitlab.com/davidxarnold/glance/-/compare/v0.6.0...main
+[0.6.0]: https://gitlab.com/davidxarnold/glance/-/compare/v0.5.1...v0.6.0
 [0.5.1]: https://gitlab.com/davidxarnold/glance/-/compare/v0.5.0...v0.5.1
 [0.5.0]: https://gitlab.com/davidxarnold/glance/-/compare/v0.4.3...v0.5.0
 [0.4.3]: https://gitlab.com/davidxarnold/glance/-/compare/v0.4.2...v0.4.3
