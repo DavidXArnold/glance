@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The TUI no longer saves command-line flags to the config file. Changing any TUI setting wrote the value of every flag to `~/.glance/config`, so a `-l`, `--field-selector` or `-o` given to one TUI session became the default for every later glance command, the TUI included. The TUI now saves only its own settings, leaves the rest of the file as it is, and no longer rewrites a config file it cannot parse. If a selector or output format you meant for one session is in your config file, delete it.
+- The TUI starts with its saved progress bar, percentage, compact, raw, sort order and node and pod limit settings. It saved them but always started with the defaults. `--sort-by`, `--node-limit` and `--pod-limit` override the saved values for one run.
+- `--no-headers` prints every cell as a single field, so `awk` finds each column at the same position in every row. Ratios print without spaces (`250m/1.0`), status icons are left out (`Ready`), empty cells print as `<none>` (the GPU column printed `—`), usage without metrics prints as `<unknown>` as in `kubectl top`, and other words are joined with hyphens (`cpu-no-request,mem-no-request`).
+- `pods -o json` and `-o yaml` give the usage of a pod without metrics as `null` instead of `0`, as the tables show `n/a`.
+- PageUp and PageDown in the TUI settings panel move a whole page. They stopped one setting short, and PageDown never reached the last setting.
+- The TUI's key menu shows its second line (the sort keys, settings and quit), which was cut off.
+
 ## [0.6.0] - 2026-12-29
 
 ### Added

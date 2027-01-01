@@ -135,12 +135,16 @@ func buildFrame(state *TUIState, header []string, data [][]string, metrics []Res
 		}
 	}
 
-	// Shortcuts bar under the table
+	// The two-line key menu under the table. termui keeps a border's width
+	// clear around a paragraph's text even when it has no border, so give
+	// the rows above and below back to the text; otherwise only the first
+	// line would show.
 	menuBar := widgets.NewParagraph()
 	menuBar.Border = false
+	menuBar.PaddingTop, menuBar.PaddingBottom = -1, -1
 	menuBar.Text = menuText
 	menuBar.TextStyle = ui.NewStyle(ui.ColorYellow)
-	menuBar.SetRect(0, tableHeight+summaryHeight, termWidth, tableHeight+summaryHeight+1)
+	menuBar.SetRect(0, tableHeight+summaryHeight, termWidth, tableHeight+summaryHeight+shortcutsHeight)
 
 	statusBar := widgets.NewParagraph()
 	statusBar.Text = statusLine(state)

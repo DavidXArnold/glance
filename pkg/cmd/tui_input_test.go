@@ -329,3 +329,27 @@ func TestSettingsPanelNavigation(t *testing.T) {
 		t.Errorf("back at the top: row %d, offset %d, want 3 and 0", state.modalSelectedRow, state.modalScrollOffset)
 	}
 }
+
+// TestSettingsPanelPaging checks that PageUp and PageDown move a whole page
+// when that row is a setting, else to the nearest setting back towards where
+// they started, and that PageDown reaches the last setting. They used to stop
+// one setting short.
+func TestSettingsPanelPaging(t *testing.T) {
+	state := &TUIState{termWidth: 100, termHeight: 15} // ten rows of settings on screen
+	press(t, state, "?")
+	rows := buildSettingsRows(state)
+	for i, step := range []struct{ key, want string }{
+		{"<PageDown>", "GPU Resources"},        // ten rows down
+		{"<PageDown>", settingPodLimit},        // ten rows down
+		{"<PageDown>", "Capacity Type Filter"}, // the last setting
+		{"<PageDown>", "Capacity Type Filter"}, // stays there
+		{"<PageUp>", "Sort by Name"},           // ten rows up
+		{"<PageUp>", "Cloud Provider Info"},    // ten rows up is a blank row
+		{"<PageUp>", "Progress Bars"},          // the first setting
+	} {
+		press(t, state, step.key)
+		if got := rows[state.modalSelectedRow][1]; got != step.want {
+			t.Errorf("step %d, %s: selected %q, want %q", i+1, step.key, got, step.want)
+		}
+	}
+}

@@ -15,7 +15,9 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -110,43 +112,46 @@ func initConfig() {
 	configureLogging()
 }
 
-// writeConfigSafe attempts to persist viper config to the configured file.
-// If the config file does not yet exist, it will be created.
-func writeConfigSafe() {
-	// If we don't have a config path, there's nothing to do.
+// saveSettings sets each config key in settings to its value, in viper and in
+// the config file. The file keeps everything else it holds, and nothing else
+// is written to it. In particular this run's command-line flags, such as -l
+// or -o, are not saved: writing viper's whole state used to make them the
+// defaults for every later run.
+func saveSettings(settings map[string]any) {
+	for key, value := range settings {
+		viper.Set(key, value)
+	}
 	if configPath == "" {
 		log.Debug("no config file path set; skipping config write")
 		return
 	}
-
-	// Ensure the parent directory exists.
-	configDir := filepath.Dir(configPath)
-	if err := os.MkdirAll(configDir, 0750); err != nil {
-		log.WithError(err).Debugf("Failed to create config directory %q", configDir)
-		return
+	if err := writeSettings(configPath, settings); err != nil {
+		log.WithError(err).Debug("Failed to save settings")
 	}
+}
 
-	// If the path has no extension, tell viper what type to use.
-	if filepath.Ext(configPath) == "" {
-		viper.SetConfigType("yaml")
+// writeSettings sets keys in the YAML config file at path, creating the file
+// and its directory when they do not exist. It leaves a file it cannot read
+// alone, so that a typo in the file does not cost the rest of it.
+func writeSettings(path string, settings map[string]any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
+		return fmt.Errorf("failed to create config directory: %w", err)
 	}
-
-	// Decide whether to create or update based on file existence.
-	if _, statErr := os.Stat(configPath); os.IsNotExist(statErr) {
-		// First-time write: create the file.
-		if err := viper.WriteConfigAs(configPath); err != nil {
-			log.WithError(err).Debug("Failed to write config")
-		}
-		return
-	} else if statErr != nil {
-		log.WithError(statErr).Debug("Failed to stat config file path")
-		return
+	file := viper.New()
+	file.SetConfigFile(path)
+	if filepath.Ext(path) == "" {
+		file.SetConfigType("yaml")
 	}
-
-	// File exists: update in place.
-	if err := viper.WriteConfig(); err != nil {
-		log.WithError(err).Debug("Failed to write config")
+	if err := file.ReadInConfig(); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("failed to read config file %s: %w", path, err)
 	}
+	for key, value := range settings {
+		file.Set(key, value)
+	}
+	if err := file.WriteConfigAs(path); err != nil {
+		return fmt.Errorf("failed to write config file %s: %w", path, err)
+	}
+	return nil
 }
 
 // configureLogging sets up logging based on GLANCE_LOG_LEVEL env var or config file

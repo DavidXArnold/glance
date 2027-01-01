@@ -150,20 +150,56 @@ func writeStructured(w io.Writer, v any, format string) error {
 	return err
 }
 
-// plainEmptyCell stands in for empty cells in plain rows, as in kubectl, so
-// that every row has the same number of fields.
-const plainEmptyCell = "<none>"
+// Placeholders in plain rows, as kubectl prints them: plainEmptyCell for an
+// empty cell (or the tables' "—"), and plainUnknownCell for usage that is
+// unknown because no metrics were reported (the tables' "n/a"), as in
+// kubectl top.
+const (
+	plainEmptyCell   = "<none>"
+	plainUnknownCell = "<unknown>"
+)
+
+// plainStatusIcons are the status icons that plain rows leave out, so that
+// "✓ Ready" prints as Ready.
+var plainStatusIcons = map[string]bool{
+	statusReady: true, statusNotReady: true, statusRunning: true, statusPending: true, statusFailed: true,
+}
+
+// plainCellJoins closes up a table cell's words around "/", "," and "(".
+var plainCellJoins = strings.NewReplacer(" / ", "/", ", ", ",", " (", "(")
+
+// plainCell turns a table cell into a single field, so that awk and cut find
+// every column of a plain row at the same position. Colors and a status icon
+// are removed, "250m / 1.0" becomes 250m/1.0, placeholders become
+// plainEmptyCell and plainUnknownCell, and any words left are joined with
+// hyphens: "cpu no request, mem no request" becomes
+// cpu-no-request,mem-no-request.
+func plainCell(c string) string {
+	words := strings.Fields(text.StripEscape(c))
+	if len(words) > 1 && plainStatusIcons[words[0]] {
+		words = words[1:]
+	}
+	for i, w := range words {
+		switch w {
+		case "—":
+			words[i] = plainEmptyCell
+		case usageNA:
+			words[i] = plainUnknownCell
+		}
+	}
+	joined := plainCellJoins.Replace(strings.Join(words, " "))
+	return cmp.Or(strings.ReplaceAll(joined, " ", "-"), plainEmptyCell)
+}
 
 // writePlainRows writes rows as space-aligned columns without borders, the
-// way kubectl prints tables with --no-headers. Colors are removed and line
-// breaks inside cells become spaces, so that each row is one line.
+// way kubectl prints tables with --no-headers. Each cell is one field (see
+// plainCell), so every row has as many fields as the table has columns.
 func writePlainRows(w io.Writer, rows [][]string) error {
 	tw := tabwriter.NewWriter(w, 0, 8, 3, ' ', 0)
 	for _, row := range rows {
 		cells := make([]string, len(row))
 		for i, c := range row {
-			c = strings.Join(strings.Fields(text.StripEscape(c)), " ")
-			cells[i] = cmp.Or(c, plainEmptyCell)
+			cells[i] = plainCell(c)
 		}
 		if _, err := fmt.Fprintln(tw, strings.Join(cells, "\t")); err != nil {
 			return err
