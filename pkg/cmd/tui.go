@@ -17,6 +17,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -93,6 +94,12 @@ Namespace navigation:
   - In Pods/Deployments views: Press ←→ to cycle through namespaces
   - Use -n/--namespace to set the initial namespace (default: the kubeconfig context's namespace)
 
+Saved settings:
+  - Each toggle and sort key saves its setting to the config file
+    (~/.glance/config, or --config), and [s] in the settings panel ([?])
+    saves them all; the TUI starts with them next time
+  - --sort-by, --node-limit and --pod-limit override the saved values for one run
+
 Controls will be displayed at the bottom of the screen.`,
 		SilenceErrors: true,
 		SilenceUsage:  true,
@@ -123,7 +130,7 @@ Controls will be displayed at the bottom of the screen.`,
 			// press ←→ in the TUI to cycle namespaces, or "n" for the
 			// namespaces view.
 
-			return runTUI(cmd.Context(), k8sClient, gc, tuiOptions{
+			return runTUI(cmd.Context(), k8sClient, gc, withSavedSettings(cmd, tuiOptions{
 				refreshInterval: time.Duration(refreshInterval) * time.Second,
 				nodeLimit:       nodeLimit,
 				podLimit:        podLimit,
@@ -131,7 +138,7 @@ Controls will be displayed at the bottom of the screen.`,
 				sortMode:        parseSortMode(sortBy),
 				namespace:       namespace,
 				watchCache:      watchCache,
-			})
+			}))
 		},
 	}
 
@@ -162,6 +169,40 @@ type tuiOptions struct {
 	// ("" for all namespaces).
 	namespace  string
 	watchCache bool
+}
+
+// withSavedSettings returns opts with the sort order and node and pod limits
+// saved from the TUI, for each one not given on cmd's command line.
+func withSavedSettings(cmd *cobra.Command, opts tuiOptions) tuiOptions {
+	saved := func(key string) bool {
+		return !cmd.Flags().Changed(key) && viper.IsSet(key)
+	}
+	if saved(configSortBy) {
+		opts.sortMode = parseSortMode(viper.GetString(configSortBy))
+	}
+	if n, ok := savedLimit(configNodeLimit); ok && saved(configNodeLimit) {
+		opts.nodeLimit = n
+	}
+	if n, ok := savedLimit(configPodLimit); ok && saved(configPodLimit) {
+		opts.podLimit = n
+	}
+	return opts
+}
+
+// savedLimit returns the node or pod limit saved under key, when it is a
+// whole number of zero (unlimited) or more. Anything else in the file is
+// ignored, rather than read as 0, which would lift the limit.
+func savedLimit(key string) (int, bool) {
+	n, err := strconv.Atoi(fmt.Sprint(viper.Get(key)))
+	return n, err == nil && n >= 0
+}
+
+// savedBool returns the setting saved under key, or def when none is.
+func savedBool(key string, def bool) bool {
+	if viper.IsSet(key) {
+		return viper.GetBool(key)
+	}
+	return def
 }
 
 // parseSortMode maps --sort-by onto a sort mode. Unknown values sort by
@@ -273,8 +314,10 @@ func newTUIState(
 		selectedNamespace:  opts.namespace,
 		refreshInterval:    opts.refreshInterval,
 		lastUpdate:         time.Now(),
-		showBars:           true,
-		showPercentages:    true,
+		showBars:           savedBool("show-bars", true),
+		showPercentages:    savedBool("show-percentages", true),
+		compactMode:        viper.GetBool("compact-mode"),
+		showRawResources:   viper.GetBool("show-raw-resources"),
 		nodeLimit:          opts.nodeLimit,
 		podLimit:           opts.podLimit,
 		maxConcurrent:      opts.maxConcurrent,

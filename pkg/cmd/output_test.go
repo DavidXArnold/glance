@@ -201,8 +201,8 @@ func TestWritePlainRows(t *testing.T) {
 	if err := writePlainRows(&buf, rows); err != nil {
 		t.Fatal(err)
 	}
-	want := "a           web-1   500m / 1   <none>\n" +
-		"longer-ns   db 0    Failed     x\n"
+	want := "a           web-1   500m/1   <none>\n" +
+		"longer-ns   db-0    Failed   x\n"
 	if buf.String() != want {
 		t.Errorf("plain rows:\n%q\nwant\n%q", buf.String(), want)
 	}
@@ -210,6 +210,41 @@ func TestWritePlainRows(t *testing.T) {
 	buf.Reset()
 	if err := writePlainRows(&buf, nil); err != nil || buf.Len() != 0 {
 		t.Errorf("no rows: %q, %v", buf.String(), err)
+	}
+}
+
+func TestPlainCell(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                                       plainEmptyCell,
+		"—":                                      plainEmptyCell,
+		"web-1":                                  "web-1",
+		"250m / 1.0":                             "250m/1.0",
+		"1m / none":                              "1m/none",
+		"n/a":                                    plainUnknownCell,
+		"n/a / 512.00Mi":                         plainUnknownCell + "/512.00Mi",
+		statusReady + " " + nodeStatusReady:      nodeStatusReady,
+		statusPending + " Partial":               "Partial",
+		statusFailed + " " + nodeStatusNotReady:  nodeStatusNotReady,
+		statusReady:                              statusReady, // an icon on its own stays
+		"cpu no request, mem no request":         "cpu-no-request,mem-no-request",
+		"3 (2 measured)":                         "3(2-measured)",
+		"db\n0":                                  "db-0",
+		text.Colors{text.FgRed}.Sprint("Failed"): "Failed",
+	} {
+		if got := plainCell(in); got != want {
+			t.Errorf("plainCell(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// assertPlainColumns checks that each plain row splits into one field per
+// column, the way awk splits it.
+func assertPlainColumns(t *testing.T, rows []string, columns int) {
+	t.Helper()
+	for _, row := range rows {
+		if got := len(strings.Fields(row)); got != columns {
+			t.Errorf("plain row has %d fields, want one for each of the %d columns: %q", got, columns, row)
+		}
 	}
 }
 
@@ -321,6 +356,72 @@ func TestRenderPodsStatic(t *testing.T) {
 	}
 }
 
+// TestRenderPodsStaticPlainFields checks that each cell of a plain pod row is
+// one field, so that awk finds every column at the same position.
+func TestRenderPodsStaticPlainFields(t *testing.T) {
+	resetViper(t)
+	var buf bytes.Buffer
+	if err := renderPodsStatic(&buf, samplePodRows(), outputOptions{format: outputFormatWide, noHeaders: true}); err != nil {
+		t.Fatal(err)
+	}
+	plain := lines(buf.String())
+	header, _ := podTable(samplePodRows(), true, false, false)
+	assertPlainColumns(t, plain, len(header))
+	if len(plain) != 2 {
+		t.Fatalf("plain rows:\n%s", buf.String())
+	}
+	if f := strings.Fields(plain[0]); len(f) != 11 || !reflect.DeepEqual(f[:10], []string{"shop", "web-1", "250m/1.0",
+		"120m/1.0", "256.00Mi/512.00Mi", "200.00Mi/512.00Mi", "1/1", "Running", "Burstable", "node-a"}) ||
+		!strings.HasPrefix(f[10], "2d") {
+		t.Errorf("running pod fields = %q", f)
+	}
+	// The pending pod's usage is unknown, and it has no GPU.
+	if f := strings.Fields(plain[1]); len(f) != 11 || f[3] != plainUnknownCell+"/0" || f[6] != plainEmptyCell {
+		t.Errorf("pending pod fields = %q", f)
+	}
+}
+
+// TestRenderPodsStaticUnknownUsage checks that JSON and YAML give the usage
+// of a pod without metrics as null, not 0.
+func TestRenderPodsStaticUnknownUsage(t *testing.T) {
+	resetViper(t)
+	for _, format := range []string{outputFormatJSON, outputFormatYAML} {
+		var buf bytes.Buffer
+		if err := renderPodsStatic(&buf, samplePodRows(), outputOptions{format: format}); err != nil {
+			t.Fatal(err)
+		}
+		var got []map[string]any
+		if err := yaml.Unmarshal(buf.Bytes(), &got); err != nil || len(got) != 2 {
+			t.Fatalf("%s: %v\n%s", format, err, buf.String())
+		}
+		if got[0]["CPUUsage"] != "120m" || got[0]["MemUsage"] != "200Mi" {
+			t.Errorf("%s: usage = %v, %v", format, got[0]["CPUUsage"], got[0]["MemUsage"])
+		}
+		if v, ok := got[1]["CPUUsage"]; !ok || v != nil || got[1]["MemUsage"] != nil {
+			t.Errorf("%s: unknown usage = %v, %v, want null", format, got[1]["CPUUsage"], got[1]["MemUsage"])
+		}
+	}
+}
+
+// TestPodSummaryRowJSON checks that only unknown usage is null: a pod that
+// has finished keeps its zero usage, and marshaling leaves the row as it was.
+func TestPodSummaryRowJSON(t *testing.T) {
+	row := PodSummaryRow{Name: "done", CPUUsage: qty("0"), MemUsage: qty("0"), Status: "Completed"}
+	b, err := json.Marshal(row)
+	if err != nil || !strings.Contains(string(b), `"CPUUsage":"0"`) || !strings.Contains(string(b), `"MemUsage":"0"`) {
+		t.Errorf("finished pod = %s, %v", b, err)
+	}
+	row.NoUsage = true
+	b, err = json.Marshal(&row)
+	if err != nil || !strings.Contains(string(b), `"CPUUsage":null`) || !strings.Contains(string(b), `"MemUsage":null`) ||
+		!strings.Contains(string(b), `"Name":"done"`) {
+		t.Errorf("pod without metrics = %s, %v", b, err)
+	}
+	if row.CPUUsage == nil || row.MemUsage == nil {
+		t.Error("marshaling cleared the row's usage")
+	}
+}
+
 func TestRenderPodsStaticGPUColumnFlag(t *testing.T) {
 	resetViper(t)
 	viper.Set("show-gpu", true)
@@ -381,6 +482,20 @@ func TestRenderDeploymentsStatic(t *testing.T) {
 	plain := lines(render(outputOptions{format: outputFormatTxt, noHeaders: true}))
 	if len(plain) != 2 || strings.Fields(plain[0])[1] != "web" || strings.Contains(plain[0], "REPLICAS") {
 		t.Errorf("plain deployments:\n%s", strings.Join(plain, "\n"))
+	}
+	// Status prints without its icon, so it is one field like the others.
+	header, _ := deploymentTable(sampleDeploymentRows(), false, false, false)
+	assertPlainColumns(t, plain, len(header))
+	if web, train := strings.Fields(plain[0]), strings.Fields(plain[1]); web[2] != nodeStatusReady || train[2] != "Partial" ||
+		web[3] != "750m/3.0" {
+		t.Errorf("plain statuses and CPU: %q, %q", web, train)
+	}
+	plainWide := lines(render(outputOptions{format: outputFormatWide, noHeaders: true}))
+	header, _ = deploymentTable(sampleDeploymentRows(), true, false, false)
+	assertPlainColumns(t, plainWide, len(header))
+	if web, train := strings.Fields(plainWide[0]), strings.Fields(plainWide[1]); web[5] != plainEmptyCell || train[5] != "2/2" ||
+		web[len(web)-1] != "3h" || train[len(train)-1] != plainEmptyCell {
+		t.Errorf("plain wide GPU and age: %q, %q", web, train)
 	}
 
 	var got []map[string]any
@@ -519,10 +634,10 @@ func TestRunPods(t *testing.T) {
 		return lines(buf.String())
 	}
 
-	// worker-1 has no metrics, so it sorts last and shows n/a.
+	// worker-1 has no metrics, so it sorts last and its usage is unknown.
 	got := run(staticSortCPU, outputOptions{format: outputFormatTxt, noHeaders: true})
 	if len(got) != 3 || strings.Fields(got[0])[1] != "web-1" || strings.Fields(got[1])[1] != "db-0" ||
-		!strings.Contains(got[2], "worker-1") || !strings.Contains(got[2], "n/a") {
+		strings.Fields(got[2])[3] != plainUnknownCell+"/0" {
 		t.Errorf("pods by cpu:\n%s", strings.Join(got, "\n"))
 	}
 	if got := run(staticSortMemory, outputOptions{format: outputFormatTxt, noHeaders: true}); strings.Fields(got[0])[1] != "db-0" {
@@ -791,6 +906,9 @@ func TestRenderEfficiencyReportPlainAndYAML(t *testing.T) {
 		strings.Contains(buf.String(), "have no metrics") || !strings.HasPrefix(got[0], "ns ") {
 		t.Errorf("plain efficiency rows:\n%s", buf.String())
 	}
+	// A measured workload and an unmeasured one with findings still split into
+	// the same columns.
+	assertPlainColumns(t, got, 2+len(efficiencyColumns(core.GroupByWorkload)))
 
 	buf.Reset()
 	if err := renderEfficiencyReport(&buf, &report, outputOptions{format: outputFormatYAML}); err != nil {

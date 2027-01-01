@@ -218,11 +218,10 @@ the pod and deployment columns that have no flag (QOS, NODE, AGE) come last.
 
 `--no-headers` prints only the table rows, without title, column headers,
 borders, totals or summary, as plain space-aligned columns like `kubectl
---no-headers`. Empty cells print as `<none>`, so every row has the same number
-of fields. It works with `txt`, `pretty` and `wide`, on the node view, `pods`,
-`deployments` and `efficiency`; JSON and YAML ignore it. Some cells contain
-spaces (such as `250m / 1.0`); for individual values, use `-o json` or
-`-o yaml`.
+--no-headers`. Every cell is a single field (`250m/1.0`, `Ready`, `<none>`), so
+each row has one field per column and `awk` finds every column at the same
+position. It works with `txt`, `pretty` and `wide`, on the node view, `pods`,
+`deployments` and `efficiency`; JSON and YAML ignore it.
 
 An unknown `-o` value is an error (`invalid output format "yml": use one of
 ...`) rather than a fallback to another format.
@@ -606,8 +605,14 @@ kubectl glance pods -A -o wide
 ### Plain rows for scripts (`--no-headers`)
 With `--no-headers`, the `txt`, `pretty` and `wide` tables print only their
 rows: no title, column headers, borders, totals or summary. Columns are
-separated by spaces and empty cells print as `<none>`, like `kubectl
---no-headers`.
+separated by spaces, like `kubectl --no-headers`, and every cell is a single
+field, so each row has one field per column:
+
+- Ratios have no spaces: `250m/1.0`, `256.00Mi/512.00Mi`.
+- Status icons are left out: `Ready`, `Partial`, `NotReady`.
+- Empty cells print as `<none>`, and usage with no metrics as `<unknown>`, as
+  in `kubectl top`.
+- Other words are joined with hyphens: `cpu-no-request,mem-no-request`.
 
 ```shell
 # Names of nodes that are not Ready
@@ -615,6 +620,12 @@ kubectl glance --no-headers | awk '$2 != "Ready" {print $1}'
 
 # Count pods per namespace
 kubectl glance pods -A --no-headers | awk '{print $1}' | sort | uniq -c
+
+# CPU requests/limits of each pod
+kubectl glance pods -A --no-headers | awk '{print $1 "/" $2, $3}'
+
+# Deployments that are not fully ready
+kubectl glance deployments -A --no-headers | awk '$3 != "Ready" {print $1 "/" $2}'
 
 # Ten busiest pods by memory
 kubectl glance pods -A --sort-by memory --no-headers | head -10
@@ -916,16 +927,26 @@ show-node-age: false
 show-node-group: false
 show-gpu: false           # auto-enabled when GPU nodes detected
 gpu-resources: []         # extra accelerator resources/globs, e.g. ["example.com/npu"]
+
+# TUI settings, which the TUI saves itself (see below)
+show-bars: true            # progress bars
+show-percentages: true
+compact-mode: false        # hide the summary bar
+show-raw-resources: false  # raw Kubernetes values in the TUI
+sort-by: status            # status, name, cpu or memory
+node-limit: 20             # 0 for unlimited
+pod-limit: 100             # 0 for unlimited
 ```
 
 **Cloud Cache Settings:**
 - `cloud-cache-ttl`: Duration to cache AWS/GCP instance type info. Valid units: s, m, h. Example: `300s`, `5m`, `1h`
 - `cloud-cache-disk`: When `true`, cache persists between sessions in `~/.glance/cloud-cache.json`
 
-**Column Visibility:**
-- Initial state loaded from config file
-- Changes made with `w` (cloud), `v` (version), `a` (age) keys are automatically saved
-- Requires config file to exist for persistence
+**TUI Settings:**
+- The TUI starts with the display settings, sort order and limits in the config file
+- Each toggle key (`b`, `%`, `c`, `r`, `u`, `w`, `v`, `a`, `g`) and sort key (`1`–`4`) saves its setting when pressed, and `s` in the settings panel saves them all; the file is created if it does not exist
+- `--sort-by`, `--node-limit` and `--pod-limit` override the saved values for one run
+- The TUI saves only its own settings. Flags such as `-l`, `--field-selector` and `-o` apply only to the run they are given on
 
 ### Logging
 

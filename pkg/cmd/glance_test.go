@@ -18,6 +18,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -273,5 +274,102 @@ func TestAllNamespacesFlag(t *testing.T) {
 	}
 	if got := resolveNamespace(gc, true); got != "" {
 		t.Errorf("-A should override -n, got %q", got)
+	}
+}
+
+// TestTUISavesOnlyItsOwnSettings checks that TUI keys save their setting and
+// keep the rest of the config file, but not the command-line flags of the
+// run. Writing viper's whole state used to save them all, so that
+// "tui -l app=web" followed by any toggle filtered every later run.
+func TestTUISavesOnlyItsOwnSettings(t *testing.T) {
+	path := isolateConfig(t)
+	if err := os.WriteFile(path, []byte("log-level: debug\nselector: team=web\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	viper.SetConfigType("yaml")
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	// Flags for this run only, bound to viper the way the root command binds them.
+	root := NewGlanceCmd()
+	for flag, value := range map[string]string{
+		"selector": "app=nonexistent", "field-selector": "spec.nodeName=nowhere", "output": "yaml", "raw": "true",
+	} {
+		if err := root.PersistentFlags().Set(flag, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if viper.GetString("selector") != "app=nonexistent" || viper.GetString("output") != "yaml" {
+		t.Fatal("-l and -o are not bound to viper, so this test would prove nothing")
+	}
+
+	state := &TUIState{showBars: true}
+	press(t, state, "b", "3") // hide the bars, sort by CPU
+	want := map[string]any{"log-level": "debug", "selector": "team=web", "show-bars": false, "sort-by": sortByCPU}
+	if got := savedConfig(t, path).AllSettings(); !reflect.DeepEqual(got, want) {
+		t.Errorf("saved config = %v, want %v", got, want)
+	}
+	if viper.GetBool("show-bars") || viper.GetString("sort-by") != sortByCPU {
+		t.Error("the running config did not get the new settings")
+	}
+}
+
+// TestWriteSettings checks that writeSettings creates a missing file, and that
+// it leaves a file alone when it cannot read or write it.
+func TestWriteSettings(t *testing.T) {
+	resetViper(t)
+	dir := t.TempDir()
+	settings := map[string]any{"show-gpu": true}
+
+	created := filepath.Join(dir, "new", "config")
+	if err := writeSettings(created, settings); err != nil {
+		t.Fatal(err)
+	}
+	if got := savedConfig(t, created).AllSettings(); !reflect.DeepEqual(got, settings) {
+		t.Errorf("new config file = %v, want %v", got, settings)
+	}
+
+	// A file that is not valid YAML keeps what it holds.
+	broken := filepath.Join(dir, "broken")
+	const brokenText = "selector: [unclosed\n"
+	if err := os.WriteFile(broken, []byte(brokenText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSettings(broken, settings); err == nil || !strings.Contains(err.Error(), "failed to read config file") {
+		t.Errorf("unreadable file: err = %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Clean(broken)); err != nil || string(b) != brokenText {
+		t.Errorf("unreadable file was rewritten: %q, %v", b, err)
+	}
+
+	// saveSettings still changes the setting for this run.
+	old := configPath
+	t.Cleanup(func() { configPath = old })
+	configPath = broken
+	saveSettings(map[string]any{"show-node-age": true})
+	if !viper.GetBool("show-node-age") {
+		t.Error("saveSettings did not set show-node-age for this run")
+	}
+	configPath = ""
+	saveSettings(map[string]any{"show-node-group": true})
+	if !viper.GetBool("show-node-group") {
+		t.Error("without a config file, saveSettings did not set show-node-group for this run")
+	}
+
+	if err := writeSettings(filepath.Join(broken, "config"), settings); err == nil ||
+		!strings.Contains(err.Error(), "failed to create config directory") {
+		t.Errorf("directory under a file: err = %v", err)
+	}
+
+	if os.Geteuid() == 0 {
+		return // root can write anywhere
+	}
+	readOnly := filepath.Join(dir, "read-only")
+	if err := os.Mkdir(readOnly, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSettings(filepath.Join(readOnly, "config"), settings); err == nil ||
+		!strings.Contains(err.Error(), "failed to write config file") {
+		t.Errorf("read-only directory: err = %v", err)
 	}
 }

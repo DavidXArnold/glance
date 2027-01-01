@@ -9,6 +9,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -46,6 +47,18 @@ type PodSummaryRow struct {
 	// NoUsage is set when the pod should be using resources but no metrics
 	// were reported for it, so its zero usage means unknown.
 	NoUsage bool `json:"-"`
+}
+
+// MarshalJSON writes the row's fields, with the usage of a pod that has no
+// metrics as null rather than 0, since it is unknown. -o yaml is converted
+// from this JSON, so it shows null too.
+func (r PodSummaryRow) MarshalJSON() ([]byte, error) {
+	type podRow PodSummaryRow // the same fields, without this method
+	out := podRow(r)
+	if r.NoUsage {
+		out.CPUUsage, out.MemUsage = nil, nil
+	}
+	return json.Marshal(out)
 }
 
 // DeploymentSummaryRow holds the textual columns and metrics for a single deployment in a static view.

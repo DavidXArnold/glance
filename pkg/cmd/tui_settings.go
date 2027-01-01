@@ -18,7 +18,6 @@ import (
 
 	ui "github.com/gizak/termui/v3"
 	"github.com/gizak/termui/v3/widgets"
-	"github.com/spf13/viper"
 )
 
 const (
@@ -79,29 +78,36 @@ func applyPendingState(state *TUIState) {
 	state.nodeLimit = state.pendingNodeLimit
 	state.podLimit = state.pendingPodLimit
 
-	// Save to viper
-	saveAllSettings(state)
+	saveSettings(tuiSettings(state))
 	state.modalDirty = false
 }
 
-// saveAllSettings saves all settings to viper configuration.
-func saveAllSettings(state *TUIState) {
-	viper.Set("show-bars", state.showBars)
-	viper.Set("show-percentages", state.showPercentages)
-	viper.Set("compact-mode", state.compactMode)
-	viper.Set("show-raw-resources", state.showRawResources)
-	viper.Set("show-cloud-provider", state.showCloudInfo)
-	viper.Set("show-node-version", state.showNodeVersion)
-	viper.Set("show-node-age", state.showNodeAge)
-	viper.Set("show-node-group", state.showNodeGroup)
-	viper.Set("show-gpu", state.showGPU)
-	viper.Set("filter-node-group", state.filterNodeGroup)
-	viper.Set("filter-capacity-type", state.filterCapacityType)
-	viper.Set("sort-by", getSortModeString(state.sortMode))
-	viper.Set("node-limit", state.nodeLimit)
-	viper.Set("pod-limit", state.podLimit)
+// Config keys of the TUI settings that have a command-line flag of the same
+// name. A flag given on the command line overrides the saved setting.
+const (
+	configSortBy    = "sort-by"
+	configNodeLimit = "node-limit"
+	configPodLimit  = "pod-limit"
+)
 
-	writeConfigSafe()
+// tuiSettings returns every setting the settings panel saves, by config key.
+func tuiSettings(state *TUIState) map[string]any {
+	return map[string]any{
+		"show-bars":            state.showBars,
+		"show-percentages":     state.showPercentages,
+		"compact-mode":         state.compactMode,
+		"show-raw-resources":   state.showRawResources,
+		"show-cloud-provider":  state.showCloudInfo,
+		"show-node-version":    state.showNodeVersion,
+		"show-node-age":        state.showNodeAge,
+		"show-node-group":      state.showNodeGroup,
+		"show-gpu":             state.showGPU,
+		"filter-node-group":    state.filterNodeGroup,
+		"filter-capacity-type": state.filterCapacityType,
+		configSortBy:           getSortModeString(state.sortMode),
+		configNodeLimit:        state.nodeLimit,
+		configPodLimit:         state.podLimit,
+	}
 }
 
 // settingsModalChrome is the number of terminal lines the settings modal uses
@@ -315,14 +321,19 @@ func handleModalEvent(e ui.Event, state *TUIState) {
 	totalRows := len(allRows)
 	visibleRows := settingsVisibleRows(termHeight, totalRows-1)
 
-	// Find next/previous selectable row
-	findNextSelectableRow := func(current, direction int) int {
-		for i := current + direction; i >= 0 && i < totalRows; i += direction {
+	// nearestSetting returns row if it is a setting, else the first setting
+	// from row in direction, else fallback.
+	nearestSetting := func(row, direction, fallback int) int {
+		for i := row; i >= 0 && i < totalRows; i += direction {
 			if isSelectableSettingsRow(allRows[i]) {
 				return i
 			}
 		}
-		return current
+		return fallback
+	}
+	// findNextSelectableRow returns the setting after (or before) current.
+	findNextSelectableRow := func(current, direction int) int {
+		return nearestSetting(current+direction, direction, current)
 	}
 
 	switch e.ID {
@@ -345,20 +356,16 @@ func handleModalEvent(e ui.Event, state *TUIState) {
 		state.modalSelectedRow = findNextSelectableRow(state.modalSelectedRow, 1)
 		updateModalScroll(state, allRows, visibleRows)
 
+	// A page up or down lands on the setting a page away, or the nearest one
+	// back towards where it started.
 	case "<PageUp>":
-		newRow := state.modalSelectedRow - visibleRows
-		if newRow < 0 {
-			newRow = 0
-		}
-		state.modalSelectedRow = findNextSelectableRow(newRow, 1)
+		target := max(state.modalSelectedRow-visibleRows, 0)
+		state.modalSelectedRow = nearestSetting(target, 1, state.modalSelectedRow)
 		updateModalScroll(state, allRows, visibleRows)
 
 	case "<PageDown>":
-		newRow := state.modalSelectedRow + visibleRows
-		if newRow >= totalRows {
-			newRow = totalRows - 1
-		}
-		state.modalSelectedRow = findNextSelectableRow(newRow, -1)
+		target := min(state.modalSelectedRow+visibleRows, totalRows-1)
+		state.modalSelectedRow = nearestSetting(target, -1, state.modalSelectedRow)
 		updateModalScroll(state, allRows, visibleRows)
 
 	case "<Space>", "<Enter>":

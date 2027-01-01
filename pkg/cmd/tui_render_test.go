@@ -22,6 +22,23 @@ func frameFor(t *testing.T, state *TUIState) []ui.Drawable {
 	return buildFrame(state, header, data, metrics)
 }
 
+// drawnLines draws d and returns what it puts on each terminal line it
+// covers, without trailing spaces.
+func drawnLines(d ui.Drawable) []string {
+	r := d.GetRect()
+	buf := ui.NewBuffer(r)
+	d.Draw(buf)
+	var out []string
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		var line strings.Builder
+		for x := r.Min.X; x < r.Max.X; x++ {
+			line.WriteRune(buf.GetCell(image.Pt(x, y)).Rune)
+		}
+		out = append(out, strings.TrimRight(line.String(), " "))
+	}
+	return out
+}
+
 // frameTable returns the frame's table, which follows the summary bar unless
 // the frame is compact.
 func frameTable(t *testing.T, state *TUIState, frame []ui.Drawable) *widgets.Table {
@@ -65,8 +82,14 @@ func TestBuildFrame(t *testing.T) {
 		t.Errorf("row styles = %v", table.RowStyles)
 	}
 	menu, status := frame[2].(*widgets.Paragraph), frame[3].(*widgets.Paragraph)
-	if menu.Text != menuText || menu.GetRect() != image.Rect(0, 34, 160, 35) {
+	if menu.Text != menuText || menu.GetRect() != image.Rect(0, 34, 160, 36) {
 		t.Errorf("menu at %v: %q", menu.GetRect(), menu.Text)
+	}
+	// Both lines of the menu are drawn, the second one included.
+	if drawn := drawnLines(menu); len(drawn) != 2 ||
+		!strings.HasPrefix(drawn[0], "  Views: [o]Nodes") || !strings.HasPrefix(drawn[1], "  Sort: [1]Status") ||
+		!strings.HasSuffix(drawn[1], "[?]Settings [q]Quit") {
+		t.Errorf("menu draws %q", drawn)
 	}
 	if !strings.HasPrefix(status.Text, " NODES | Updated: ") || !strings.Contains(status.Text, "Viewing Nodes: 3/3") ||
 		status.GetRect() != image.Rect(0, 36, 160, 37) {

@@ -600,3 +600,106 @@ current-context: test-context
 			state.showCloudInfo, state.totalNodes, state.cloudProvider, state.contextName)
 	}
 }
+
+// loadConfig writes text to the config file at path and reads it into viper.
+func loadConfig(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	readConfig(t, path)
+}
+
+// readConfig reads the config file at path into viper, as glance does when
+// it starts.
+func readConfig(t *testing.T, path string) {
+	t.Helper()
+	viper.SetConfigFile(path)
+	viper.SetConfigType("yaml")
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestNewTUIStateSavedDisplaySettings checks that the TUI starts with the bar,
+// percentage, compact and raw settings saved in the config file. It used to
+// save them but always start with the defaults.
+func TestNewTUIStateSavedDisplaySettings(t *testing.T) {
+	path := isolateConfig(t)
+	loadConfig(t, path, "show-bars: false\nshow-percentages: false\ncompact-mode: true\nshow-raw-resources: true\n")
+	state := newTUIState(context.Background(), apiLister{client: fake.NewClientset()}, nil, nil, tuiOptions{})
+	if state.showBars || state.showPercentages || !state.compactMode || !state.showRawResources {
+		t.Errorf("bars %v, percentages %v, compact %v, raw %v; want the saved false, false, true, true",
+			state.showBars, state.showPercentages, state.compactMode, state.showRawResources)
+	}
+}
+
+// tuiCmdOptions parses args with the tui command's flags and returns the
+// options its RunE starts the TUI with.
+func tuiCmdOptions(t *testing.T, args ...string) tuiOptions {
+	t.Helper()
+	cmd := NewTUICmd(nil)
+	if err := cmd.ParseFlags(args); err != nil {
+		t.Fatal(err)
+	}
+	nodeLimit, _ := cmd.Flags().GetInt(configNodeLimit)
+	podLimit, _ := cmd.Flags().GetInt(configPodLimit)
+	sortBy, _ := cmd.Flags().GetString(configSortBy)
+	return withSavedSettings(cmd, tuiOptions{nodeLimit: nodeLimit, podLimit: podLimit, sortMode: parseSortMode(sortBy)})
+}
+
+// TestWithSavedSettings checks that the saved sort order and limits apply
+// unless their flag is on the command line, and that limits that are not a
+// whole number of zero or more are ignored.
+func TestWithSavedSettings(t *testing.T) {
+	defaults := tuiOptions{nodeLimit: defaultNodeLimit, podLimit: defaultPodLimit, sortMode: SortByStatus}
+	for _, tt := range []struct {
+		name, config string
+		args         []string
+		want         tuiOptions
+	}{
+		{"nothing saved", "", nil, defaults},
+		{"saved", "sort-by: cpu\nnode-limit: 200\npod-limit: 0\n", nil,
+			tuiOptions{nodeLimit: 200, podLimit: 0, sortMode: SortByCPU}},
+		{"flags win", "sort-by: cpu\nnode-limit: 200\npod-limit: 300\n", []string{"--sort-by=name", "--node-limit=50"},
+			tuiOptions{nodeLimit: 50, podLimit: 300, sortMode: SortByName}},
+		{"bad limits", "node-limit: -5\npod-limit: lots\n", nil, defaults},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := isolateConfig(t)
+			if tt.config != "" {
+				loadConfig(t, path, tt.config)
+			}
+			if got := tuiCmdOptions(t, tt.args...); got != tt.want {
+				t.Errorf("options = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestTUISettingsSurviveARestart changes settings with keys and the settings
+// panel, then starts the TUI again from the config file they were saved to.
+func TestTUISettingsSurviveARestart(t *testing.T) {
+	path := isolateConfig(t)
+	state := &TUIState{showBars: true, showPercentages: true, nodeLimit: defaultNodeLimit, podLimit: defaultPodLimit,
+		termWidth: 100, termHeight: 40}
+	press(t, state, "b", "%", "c", "r", "3") // hide bars and percentages, compact, raw, sort by CPU
+	press(t, state, "?")
+	for rows := buildSettingsRows(state); rows[state.modalSelectedRow][1] != settingNodeLimit; {
+		if state.modalSelectedRow == len(rows)-1 {
+			t.Fatal("the settings panel has no node limit row")
+		}
+		press(t, state, "<Down>")
+	}
+	press(t, state, "<Right>", "s") // node limit 20 → 30, then save the panel
+
+	viper.Reset()
+	readConfig(t, path)
+	restarted := newTUIState(context.Background(), apiLister{client: fake.NewClientset()}, nil, nil, tuiCmdOptions(t))
+	if restarted.showBars || restarted.showPercentages || !restarted.compactMode || !restarted.showRawResources ||
+		restarted.sortMode != SortByCPU || restarted.nodeLimit != 30 || restarted.podLimit != defaultPodLimit {
+		t.Errorf("after a restart: bars %v, percentages %v, compact %v, raw %v, sort %v, limits %d/%d",
+			restarted.showBars, restarted.showPercentages, restarted.compactMode, restarted.showRawResources,
+			restarted.sortMode, restarted.nodeLimit, restarted.podLimit)
+	}
+}

@@ -17,7 +17,6 @@ import (
 	"context"
 
 	ui "github.com/gizak/termui/v3"
-	"github.com/spf13/viper"
 )
 
 // viewModeKeys maps keys to the views they switch to (except "n", which also
@@ -72,18 +71,16 @@ func handleUIEvent(ctx context.Context, e ui.Event, state *TUIState) tuiAction {
 		return settingsAction(state)
 	}
 
-	// Display toggles and sort keys are saved to the config file.
+	// Display toggles and sort keys save their setting to the config file.
 	if toggle, ok := toggleKeys[e.ID]; ok {
 		setting := toggle.setting(state)
 		*setting = !*setting
-		viper.Set(toggle.config, *setting)
-		writeConfigSafe()
+		saveSettings(map[string]any{toggle.config: *setting})
 		return actionRefresh
 	}
 	if mode, ok := sortKeys[e.ID]; ok {
 		state.sortMode = mode
-		viper.Set("sort-by", getSortModeString(mode))
-		writeConfigSafe()
+		saveSettings(map[string]any{configSortBy: getSortModeString(mode)})
 		return actionRefresh
 	}
 
