@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2027-01-01
+
 ### Fixed
 - The TUI no longer saves command-line flags to the config file. Changing any TUI setting wrote the value of every flag to `~/.glance/config`, so a `-l`, `--field-selector` or `-o` given to one TUI session became the default for every later glance command, the TUI included. The TUI now saves only its own settings, leaves the rest of the file as it is, and no longer rewrites a config file it cannot parse. If a selector or output format you meant for one session is in your config file, delete it.
 - The TUI starts with its saved progress bar, percentage, compact, raw, sort order and node and pod limit settings. It saved them but always started with the defaults. `--sort-by`, `--node-limit` and `--pod-limit` override the saved values for one run.
@@ -386,7 +388,8 @@ Tagged `v0.2.5`; the binary reports version 0.2.4 because `version/version.go` w
 - **Fixed**: Bug fixes
 - **Security**: Security fixes
 
-[Unreleased]: https://gitlab.com/davidxarnold/glance/-/compare/v0.6.0...main
+[Unreleased]: https://gitlab.com/davidxarnold/glance/-/compare/v0.6.1...main
+[0.6.1]: https://gitlab.com/davidxarnold/glance/-/compare/v0.6.0...v0.6.1
 [0.6.0]: https://gitlab.com/davidxarnold/glance/-/compare/v0.5.1...v0.6.0
 [0.5.1]: https://gitlab.com/davidxarnold/glance/-/compare/v0.5.0...v0.5.1
 [0.5.0]: https://gitlab.com/davidxarnold/glance/-/compare/v0.4.3...v0.5.0
